@@ -537,7 +537,8 @@
         right.appendChild(h('button', { class: 'btn small', onclick: function (e) { e.stopPropagation(); callDialog(x.admn, null, reload); } }, 'Result'));
       } else if (d.canManage) right.appendChild(h('button', { class: 'btn small', onclick: function (e) { e.stopPropagation(); act(x.admn, 'take', reload); } }, 'Take over'));
     }
-    return h('li', { onclick: function () { I.go('patient/' + encodeURIComponent(x.admn)); } }, h('div', { class: 'pt-row' },
+    var callsOnly = window.App && window.App.callsOnly && window.App.callsOnly();
+    return h('li', { onclick: function () { if (callsOnly) { if (x.assignedTo === d.me && !done) callDialog(x.admn, null, reload); return; } I.go('patient/' + encodeURIComponent(x.admn)); } }, h('div', { class: 'pt-row' },
       h('span', { class: 'bed' }, x.bed || '—'),
       h('div', null, h('div', { class: 'nm' }, x.name),
         h('div', { class: 'small muted' }, 'Discharged ' + I.fmtDT(x.dis) + (x.dtype ? ' · ' + x.dtype : '') + (x.dept ? ' · ' + x.dept : '')),

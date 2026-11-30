@@ -414,4 +414,59 @@
     var names = { D: 'Daily Report', R: 'Daily Reporting', A: 'Floor Manager Monthly' };
     return 'MAHS ICC ' + names[which] + ' ' + m + (branchName ? ' - ' + branchName : '') + '.xlsx';
   };
+  /* ================= Version 5.1: Daily Estimate sheet and Discharge TAT sheet ================= */
+
+  /** Excel serial number (IST wall clock) for an epoch ms value. */
+  function serial(ms) { return (Number(ms) + 5.5 * 3600000) / 86400000 + 25569; }
+
+  /** Daily Estimate Sheet: the old column order (Address1 + Address2 are one Address column). */
+  X.buildEstimate = function (d) {
+    var head = ['Admn No', 'Umr No', 'Admn Dt', 'Patient Name', 'Age', 'Gender', 'Floor Name', 'Ward Name', 'Actual category',
+      'Room Bed Name', 'Estimation', 'Net Bill', 'Deposit (Advance)', 'Admn Doctor', 'Referl', 'Patient Type', 'Contact No', 'Address'];
+    var rows = [head];
+    d.rows.forEach(function (r) {
+      rows.push([r.admn_no, r.umr_no, r.admn_dt ? { t: 'n', v: serial(r.admn_dt), z: 'dd-mm-yyyy hh:mm' } : '', r.name, r.age, r.gender,
+        r.floor, r.ward, r.actual_category, r.room_bed, r.estimation,
+        r.net_bill === '' ? '' : { t: 'n', v: Number(r.net_bill), z: '#,##,##0' },
+        r.deposit === '' ? '' : { t: 'n', v: Number(r.deposit), z: '#,##,##0' },
+        r.consultant, r.ref_doctor, r.organisation, r.mobile, r.address]);
+    });
+    var wb = window.XLSX.utils.book_new();
+    add(wb, 'Sheet1', sheet(rows, [12, 12, 16, 28, 7, 7, 12, 18, 16, 14, 26, 12, 14, 26, 26, 24, 13, 40]));
+    return wb;
+  };
+
+  function tatTime(v, day) {
+    if (v === 'N/A') return 'N/A';
+    if (!v) return '';
+    return { t: 'n', v: serial(v), z: msDay(v) === day ? 'hh:mm' : 'dd-mm hh:mm' };
+  }
+  function tatDur(min) {
+    if (min === 'N/A') return 'N/A';
+    if (min === '' || min === undefined || min === null) return '';
+    return { t: 'n', v: min / 1440, z: '[h]:mm;-[h]:mm' };
+  }
+
+  /** Discharge Excel Sheet: one row per discharge, Sr No. starting again each day (the old layout). */
+  X.buildTat = function (d, title) {
+    var head = ['Sr No.', 'UHID No.', 'IPD No.', 'Patient Name', 'Consultant Name', 'Date Of Discharge', 'Bed Details', 'Payment Mode',
+      'PLANNED/UNPLANNED', 'Order Given for Discharge By Consultant', 'Discharge Summary Uploaded By RMO', 'Clinically Discharge By Nursing',
+      'Lab Discharge', 'LAB TAT', 'Pharmacy Discharge', 'Pharmacy TAT', 'Billing Discharge', 'BILLING TAT', 'TPA MAIL SENT', 'TPA TAT',
+      'FINAL APPROVAL DONE', 'Physically Discharge', 'Standard TAT', 'Actual TAT', 'AVOIDABLE /NOT AVOIDABLE', 'Remarks'];
+    var rows = [[title], head], sr = 0, lastDay = '';
+    d.rows.forEach(function (r) {
+      sr = r.dis_day === lastDay ? sr + 1 : 1;
+      lastDay = r.dis_day;
+      var day = r.dis_day;
+      rows.push([sr, r.umr_no, r.admn_no, r.name, r.consultant, dot(day), r.bed, r.payment_mode, r.plan_type,
+        tatTime(r.t_order, day), tatTime(r.t_summary, day), tatTime(r.t_clinical, day), tatTime(r.t_lab, day), tatDur(r.lab_tat),
+        tatTime(r.t_pharmacy, day), tatDur(r.pharmacy_tat), tatTime(r.t_billing, day), tatDur(r.billing_tat),
+        tatTime(r.t_tpa_mail, day), tatDur(r.tpa_tat), tatTime(r.t_final, day), tatTime(r.t_physical, day), r.std_tat,
+        tatDur(r.actual_tat), r.avoidable, r.remarks]);
+    });
+    var wb = window.XLSX.utils.book_new();
+    add(wb, 'Sheet1', sheet(rows, [6, 12, 12, 26, 26, 12, 9, 10, 12, 14, 14, 14, 10, 8, 10, 8, 10, 8, 10, 8, 12, 12, 9, 9, 14, 40],
+      [{ s: { r: 0, c: 0 }, e: { r: 0, c: 25 } }]));
+    return wb;
+  };
 })();

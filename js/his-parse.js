@@ -182,6 +182,42 @@
     throw new Error('This is not a Tablet Feedback file (no "IPD No." and "Date of Suggestion" columns).');
   }
 
-  var api = { parseHis: parseHis, parseBeds: parseBeds, parseTablet: parseTablet, toMs: toMs, detect: detect, extract: extract, readWorkbook: readWorkbook };
+  /**
+   * Version 5.1: HIS "TAT Report" (CSV or Excel). Only these columns are sent:
+   * [IPD No, UHID, name, bed, payment mode, Clinical, Lab, Pharmacy, Billing, Discharge] (times as ms, '' for "-").
+   */
+  var TAT_COLS = { admn_no: 'ipdno', umr_no: 'uhidno', name: 'patientname', bed: 'beddetails', payment: 'paymentmode',
+    clinical: 'clinicaldate', lab: 'labdate', pharmacy: 'pharmacydate', billing: 'billingdate', discharge: 'dischargedate' };
+  var TAT_ORDER = ['admn_no', 'umr_no', 'name', 'bed', 'payment', 'clinical', 'lab', 'pharmacy', 'billing', 'discharge'];
+  function parseTat(XLSX, data) {
+    var wb = XLSX.read(data, { type: 'array', sheetRows: MAX_ROWS, cellDates: false, dense: true, raw: true });
+    for (var s = 0; s < wb.SheetNames.length; s++) {
+      var aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[s]], { header: 1, raw: true, defval: '', blankrows: true });
+      for (var r = 0; r < Math.min(15, aoa.length); r++) {
+        var hk = (aoa[r] || []).map(key);
+        if (hk.indexOf('ipdno') < 0 || hk.indexOf('clinicaldate') < 0) continue;
+        var col = {}, missing = [];
+        TAT_ORDER.forEach(function (f) { col[f] = hk.indexOf(TAT_COLS[f]); if (col[f] < 0) missing.push(f); });
+        var rows = [], skipped = 0, emptyRun = 0;
+        for (var i = r + 1; i < aoa.length; i++) {
+          var row = aoa[i] || [];
+          if (row.every(blank)) { if (++emptyRun >= 3) break; continue; }
+          emptyRun = 0;
+          var ipd = col.admn_no < 0 ? '' : String(row[col.admn_no] || '').trim();
+          if (!ipd || ipd === '-') { skipped++; continue; }          // day care rows have no IPD No
+          rows.push(TAT_ORDER.map(function (f) {
+            var v = col[f] < 0 ? '' : row[col[f]];
+            if (blank(v) || String(v).trim() === '-') return '';
+            if (['clinical', 'lab', 'pharmacy', 'billing', 'discharge'].indexOf(f) >= 0) return toMs(v);
+            return String(v).trim();
+          }));
+        }
+        return { rows: rows, meta: { rowCount: rows.length, skippedNoIpd: skipped, missing: missing, sheetName: wb.SheetNames[s] } };
+      }
+    }
+    throw new Error('This is not the HIS TAT report (no "IPD No." and "Clinical Date" columns).');
+  }
+
+  var api = { parseHis: parseHis, parseBeds: parseBeds, parseTablet: parseTablet, parseTat: parseTat, toMs: toMs, detect: detect, extract: extract, readWorkbook: readWorkbook };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.HisParse = api;
 })(this);

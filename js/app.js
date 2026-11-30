@@ -15,6 +15,8 @@
     { page: 'calls', label: 'Discharge calls', short: 'Calls', ico: 'phone', perm: 'discharge_calls' },
     { page: 'general', label: 'General', ico: 'clipboard', perm: ['google_reviews', 'active_feedback', 'night_ipd_opd', 'dama_dor_lama', 'leads', 'inventory_training', 'raise_complaints'] },
     { page: 'inventory', label: 'Inventory', ico: 'box', perm: 'inventory_training' },
+    { page: 'estimate', label: 'Estimate sheet', short: 'Estimate', ico: 'rupee', perm: 'estimate_sheet' },
+    { page: 'tat', label: 'Discharge TAT', short: 'TAT', ico: 'clock', perm: 'discharge_tat' },
     { page: 'complaints', label: 'Complaints', ico: 'alert', perm: ['raise_complaints', 'close_complaints'] },
     { page: 'upload', label: 'Upload', ico: 'upload', perm: 'upload' },
     { page: 'quality', label: 'Data quality', short: 'Quality', ico: 'quality' },
@@ -182,6 +184,7 @@
         S.boot = boot; I.Store.set('boot.' + bid, boot);
         App.checkVersions(boot.appVersion);
         App.prefetchScreens();
+        if (App.callsOnly()) { if (changed) App.render(); return; }
         var res = I.applyIndex(ix);
         if (res === 'need-full') return App.refreshIndex(true).then(function () { App.render(); });
         if (changed || res) App.render();
@@ -216,8 +219,15 @@
         '. Paste all new .gs files, then Deploy → Manage deployments → pencil → Version: New version → Deploy.'), main);
     },
 
+    /** Reception (role) works only on the Calls page and gets no patient list. */
+    callsOnly: function () {
+      var e = S.profile && S.profile.branches ? S.profile.branches[S.branchId] : null;
+      return !!(e && e.role === 'Reception' && !S.profile.user.is_super);
+    },
+
     refreshIndex: function (force) {
       var bid = S.branchId;
+      if (App.callsOnly()) return Promise.resolve(false);
       var have = S.index && !force ? S.index.version : '';
       return I.Api.call('searchIndex', { version: have }).then(function (ix) {
         if (bid !== S.branchId) return false;
@@ -254,7 +264,9 @@
         });
         return h('label', { class: 'branchsel' }, I.icon('branches', 15), sel);
       }
+      var callsOnly = App.callsOnly();
       var items = NAV.filter(function (n) {
+        if (callsOnly) return n.page === 'calls';               // Reception: the Calls page and nothing else
         if (n.superOnly) return p.user.is_super;
         if (!n.perm) return true;
         return [].concat(n.perm).some(I.can);
@@ -273,10 +285,10 @@
           h('span', { class: 'who' }, h('b', null, p.user.display_name), h('span', null, entry.role)),
           h('button', { class: 'iconbtn', title: 'Log out', 'aria-label': 'Log out', onclick: App.logout }, I.icon('logout'))));
       var bottom = h('nav', { class: 'bottomnav', 'aria-label': 'Main' });
-      items.filter(function (n) { return ['home', 'patients', 'calls', 'general', 'upload'].indexOf(n.page) >= 0; }).forEach(function (n) {
+      if (!callsOnly) items.filter(function (n) { return ['home', 'patients', 'calls', 'general', 'upload'].indexOf(n.page) >= 0; }).forEach(function (n) {
         bottom.appendChild(h('a', { href: '#/' + n.page, 'data-page': n.page }, I.icon(n.ico, 20), h('span', null, n.short || n.label)));
       });
-      var more = items.filter(function (n) { return ['dashboard', 'bedready', 'complaints', 'quality', 'settings', 'inventory', 'exports', 'mail', 'health', 'users', 'system', 'branches'].indexOf(n.page) >= 0; });
+      var more = items.filter(function (n) { return ['dashboard', 'bedready', 'estimate', 'tat', 'complaints', 'quality', 'settings', 'inventory', 'exports', 'mail', 'health', 'users', 'system', 'branches'].indexOf(n.page) >= 0; });
       if (more.length) bottom.appendChild(h('a', { href: '#/more', 'data-page': 'more' }, I.icon('more', 20), h('span', null, 'More')));
       var main = h('main', { class: 'main', id: 'main' });
       var top = h('header', { class: 'topbar' },
@@ -308,6 +320,7 @@
         a.classList.toggle('active', a.getAttribute('data-page') === r.page || (r.page === 'patient' && a.getAttribute('data-page') === 'patients'));
       });
       var view = window.Views[r.page] || window.Views.home;
+      if (App.callsOnly()) view = window.Views.calls;           // Reception opens only the Calls page
       I.clear(main);
       if (!S.boot) { main.appendChild(h('div', { class: 'muted' }, h('span', { class: 'spin' }), ' Loading branch…')); return; }
       try { view(main, r.arg); } catch (e) { main.appendChild(h('div', { class: 'msg err' }, 'Screen error: ' + I.errText(e))); console.error(e); }
