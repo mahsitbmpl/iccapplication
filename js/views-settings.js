@@ -256,7 +256,9 @@
       ['billing_head', 'Billing Head'], ['sdpe', 'SDPE'], ['celebration_types', 'Wow Moment: types of celebration'],
       ['homecare_services', 'Homecare lead: types of service'], ['campaign_types', 'Campaign lead: types of campaign'],
       ['lead_receivers', 'Leads: given to whom'], ['lama_followups', 'LAMA: follow-up outcomes'],
-      ['geo_tags', 'PCC: geography tagging'], ['next_of_kin', 'PCC: next of kin'], ['occupations', 'PCC: occupation']];
+      ['geo_tags', 'PCC: geography tagging'], ['next_of_kin', 'PCC: next of kin'], ['occupations', 'PCC: occupation'],
+      ['er_case_type', 'ER: case types'], ['er_arrival', 'ER: arrival modes'], ['er_payer', 'ER: payers'], ['er_how_know', 'ER: how patient came to know'],
+      ['er_reasons', 'ER: LAMA / DAMA / refer reasons'], ['round_remarks', 'Floor round: remark chips'], ['round_relations', 'Floor round: relation to the patient']];
     var c = h('div', { class: 'card' }, h('h2', null, 'Names for pick-or-type fields'),
       h('p', { class: 'small muted' }, 'A new name typed in a form is added to its list automatically. Correct or remove names here (one per line).'));
     var grid = h('div', { class: 'formgrid' });
@@ -328,10 +330,13 @@
   }
 
   /* ---------- Doctors ---------- */
-  function tabDoctors(box) {
+  function tabDoctors(box, d0) {
     var listBox = h('div', null, h('span', { class: 'spin' }));
+    var unitList = (d0 && d0.settings && d0.settings.units) || S.boot.settings.units || [];
     box.appendChild(h('div', { class: 'card' }, h('h2', null, 'Doctor master'),
-      h('p', { class: 'small muted' }, 'Learned from HIS. "Dr.X", "DrX" and "X" are already treated as one. Merge two spellings of the same doctor: future uploads use the kept name.'), listBox));
+      h('p', { class: 'small muted' }, 'Learned from HIS. "Dr.X", "DrX" and "X" are already treated as one. Merge two spellings of the same doctor: future uploads use the kept name.'),
+      h('p', { class: 'small muted' }, 'Unit: a patient admitted under the doctor goes to this unit (for example 6th floor Cardiac or Chemo). The unit can still be changed on the patient card. Units are listed under Report groups & units.'),
+      listBox));
     function load() {
       I.Api.call('listDoctors').then(function (docs) {
         I.clear(listBox);
@@ -344,14 +349,30 @@
             if (from.value === into.value) return I.toast('Pick two different names', true);
             I.Api.call('mergeDoctors', { from_key: from.value, into_key: into.value }).then(function () { I.toast('Merged'); S._lists = null; load(); }).catch(function (e) { I.toast(I.errText(e), true); });
           } }, 'Merge')));
-        var t = h('table', { class: 't' }, h('tr', null, h('th', null, 'Name shown'), h('th', null, 'Also known as'), h('th', null, 'First seen'), h('th')));
+        var filt = h('input', { type: 'search', placeholder: 'Find a doctor', 'aria-label': 'Find a doctor' });
+        listBox.appendChild(h('div', { class: 'searchbox' }, I.icon('search'), filt));
+        var t = h('table', { class: 't' }, h('tr', null, h('th', null, 'Name shown'), h('th', null, 'Unit'), h('th', null, 'Also known as'), h('th', null, 'First seen'), h('th')));
         active.forEach(function (d) {
-          var nm = h('input', { type: 'text', value: d.display_name });
-          t.appendChild(h('tr', null, h('td', null, nm), h('td', { class: 'small' }, String(d.aliases || '').split('|').filter(String).join(', ')),
+          var nm = h('input', { type: 'text', value: d.display_name, 'aria-label': 'Name shown' });
+          var un = h('select', { 'aria-label': 'Unit of ' + d.display_name }, h('option', { value: '' }, '(no unit)'));
+          unitList.forEach(function (u) { un.appendChild(h('option', { value: u, selected: u === d.department ? 'selected' : null }, u)); });
+          if (d.department && unitList.indexOf(d.department) < 0) un.appendChild(h('option', { value: d.department, selected: 'selected' }, d.department + ' (not in unit list)'));
+          var tr = h('tr', { 'data-q': (d.display_name + ' ' + (d.aliases || '') + ' ' + (d.department || '')).toLowerCase() }, h('td', null, nm), h('td', null, un),
+            h('td', { class: 'small' }, String(d.aliases || '').split('|').filter(String).join(', ')),
             h('td', { class: 'small' }, I.fmtD(d.first_seen)),
             h('td', null, h('button', { class: 'btn small', onclick: function () {
-              I.Api.call('saveDoctor', { doctor: { doc_key: d.doc_key, display_name: nm.value } }).then(function () { I.toast('Saved'); S._lists = null; }).catch(function (e) { I.toast(I.errText(e), true); });
-            } }, 'Save'))));
+              I.Api.call('saveDoctor', { doctor: { doc_key: d.doc_key, display_name: nm.value, unit: un.value } }).then(function (r) {
+                d.department = un.value;
+                I.toast('Saved' + (r.patientsUpdated ? ' · ' + r.patientsUpdated + ' in-house patient(s) moved to ' + (un.value || 'no unit') : ''));
+                S._lists = null;
+                if (r.patientsUpdated) window.App.dataChanged();
+              }).catch(function (e) { I.toast(I.errText(e), true); });
+            } }, 'Save')));
+          t.appendChild(tr);
+        });
+        filt.addEventListener('input', function () {
+          var w = filt.value.trim().toLowerCase();
+          t.querySelectorAll('tr[data-q]').forEach(function (tr) { tr.style.display = !w || tr.getAttribute('data-q').indexOf(w) >= 0 ? '' : 'none'; });
         });
         listBox.appendChild(h('div', { class: 'tablewrap' }, t));
       }).catch(function (e) { I.clear(listBox).appendChild(h('div', { class: 'msg err' }, I.errText(e))); });

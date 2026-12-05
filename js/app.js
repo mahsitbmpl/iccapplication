@@ -7,27 +7,57 @@
   var I = window.ICC, h = I.h, S = I.State;
   var root = document.getElementById('app');
 
-  var NAV = [
-    { page: 'home', label: 'Home', ico: 'home' },
-    { page: 'patients', label: 'Patients', ico: 'patients' },
-    { page: 'dashboard', label: 'Dashboard', ico: 'chart', perm: 'view_dashboard' },
-    { page: 'bedready', label: 'Bed Ready', ico: 'bed', perm: ['view_dashboard', 'active_feedback', 'manage_lists'] },
-    { page: 'calls', label: 'Discharge calls', short: 'Calls', ico: 'phone', perm: 'discharge_calls' },
-    { page: 'general', label: 'General', ico: 'clipboard', perm: ['google_reviews', 'active_feedback', 'night_ipd_opd', 'dama_dor_lama', 'leads', 'inventory_training', 'raise_complaints'] },
-    { page: 'inventory', label: 'Inventory', ico: 'box', perm: 'inventory_training' },
-    { page: 'estimate', label: 'Estimate sheet', short: 'Estimate', ico: 'rupee', perm: 'estimate_sheet' },
-    { page: 'tat', label: 'Discharge TAT', short: 'TAT', ico: 'clock', perm: 'discharge_tat' },
-    { page: 'complaints', label: 'Complaints', ico: 'alert', perm: ['raise_complaints', 'close_complaints'] },
-    { page: 'upload', label: 'Upload', ico: 'upload', perm: 'upload' },
-    { page: 'quality', label: 'Data quality', short: 'Quality', ico: 'quality' },
-    { page: 'settings', label: 'Settings', ico: 'settings', perm: ['manage_lists', 'manage_departments'] },
-    { page: 'users', label: 'Users', ico: 'users', perm: 'manage_users' },
-    { page: 'system', label: 'System', ico: 'system', perm: 'manage_users' },
-    { page: 'exports', label: 'Excel', ico: 'file', perm: 'download_excel' },
-    { page: 'mail', label: 'Email', ico: 'file', perm: 'mail_settings' },
-    { page: 'health', label: 'Health', ico: 'system', perm: 'manage_users' },
-    { page: 'branches', label: 'Branches', ico: 'branches', superOnly: true }
+  /**
+   * Version 5.3: the menu is grouped into sections; a section with several screens shows them as tabs.
+   * Discharge calls keeps its own section (Reception works there). Upload sits on Home and in the top bar.
+   */
+  var FEEDBACK_PERMS = ['active_feedback', 'google_reviews', 'raise_complaints', 'close_complaints', 'view_dashboard'];
+  var SECTIONS = [
+    { id: 'home', label: 'Home', ico: 'home', pages: [{ page: 'home', label: 'Home' }] },
+    { id: 'patients', label: 'Patients', ico: 'patients', pages: [
+      { page: 'patients', label: 'Patients' },
+      { page: 'bedready', label: 'Bed Ready', perm: ['view_dashboard', 'active_feedback', 'manage_lists'] },
+      { page: 'estimate', label: 'Estimate sheet', perm: 'estimate_sheet' },
+      { page: 'tat', label: 'Discharge TAT', perm: 'discharge_tat' }] },
+    { id: 'feedback', label: 'Feedback', ico: 'feedback', pages: [
+      { page: 'round', label: 'Floor round', perm: 'active_feedback' },
+      { page: 'feedback', label: 'All feedback', perm: FEEDBACK_PERMS },
+      { page: 'greviews', label: 'Google reviews', perm: 'google_reviews' },
+      { page: 'complaints', label: 'Complaints', perm: ['raise_complaints', 'close_complaints'] },
+      { page: 'tablet', label: 'Tablet feedback', perm: FEEDBACK_PERMS }] },
+    { id: 'calls', label: 'Discharge calls', short: 'Calls', ico: 'phone', pages: [{ page: 'calls', label: 'Discharge calls', perm: 'discharge_calls' }] },
+    { id: 'er', label: 'Emergency (ER)', short: 'ER', ico: 'er', pages: [{ page: 'er', label: 'Emergency (ER)', perm: 'er_register' }] },
+    { id: 'reports', label: 'Reports', ico: 'chart', pages: [
+      { page: 'dashboard', label: 'Dashboard', perm: 'view_dashboard' },
+      { page: 'exports', label: 'Excel', perm: 'download_excel' }] },
+    { id: 'general', label: 'General', ico: 'clipboard', pages: [
+      { page: 'general', label: 'Training & activities', perm: ['inventory_training', 'leads', 'night_ipd_opd', 'dama_dor_lama'] },
+      { page: 'inventory', label: 'Inventory', perm: 'inventory_training' }] },
+    { id: 'admin', label: 'Admin', ico: 'settings', pages: [
+      { page: 'settings', label: 'Settings', perm: ['manage_lists', 'manage_departments'] },
+      { page: 'users', label: 'Users', perm: 'manage_users' },
+      { page: 'mail', label: 'Email', perm: 'mail_settings' },
+      { page: 'health', label: 'Health', perm: 'manage_users' },
+      { page: 'quality', label: 'Data quality' },
+      { page: 'system', label: 'System / Audit', perm: 'manage_users' },
+      { page: 'branches', label: 'Branches', superOnly: true }] }
   ];
+  var EXTRA_PAGE_SECTION = { patient: 'patients', upload: 'home' };
+  function pageAllowed(pg) {
+    if (pg.superOnly) return !!(S.profile && S.profile.user.is_super);
+    return !pg.perm || [].concat(pg.perm).some(I.can);
+  }
+  function visibleSections() {
+    return SECTIONS.map(function (sec) {
+      return { id: sec.id, label: sec.label, short: sec.short, ico: sec.ico, pages: sec.pages.filter(pageAllowed) };
+    }).filter(function (sec) { return sec.pages.length; });
+  }
+  function sectionOf(page) {
+    var id = EXTRA_PAGE_SECTION[page];
+    var hit = null;
+    SECTIONS.forEach(function (sec) { if (sec.id === id || sec.pages.some(function (pg) { return pg.page === page; })) hit = hit || sec.id; });
+    return hit;
+  }
 
   var App = {
     init: function () {
@@ -134,7 +164,7 @@
       if (!S.token) return;
       S.token = ''; S.profile = null; S.boot = null; S.index = null; S.patients = {};
       I.swrClear();
-      I.Store.clearAll();
+      I.Store.clearAll(true);             // records saved offline wait for the same user to log in again
       App.showLogin('Your session has ended. Please log in again.');
     },
 
@@ -144,6 +174,13 @@
     },
 
     logout: function () {
+      var waiting = I.Outbox.count();
+      if (waiting && !App._logoutOk) {
+        I.confirmBox('Records not sent yet', waiting + ' record' + (waiting > 1 ? 's were' : ' was') + ' saved on this device while offline and ' +
+          (waiting > 1 ? 'are' : 'is') + ' not sent yet. Logging out deletes ' + (waiting > 1 ? 'them' : 'it') + ' from this device.\n\nStay logged in and connect to the internet to send ' + (waiting > 1 ? 'them' : 'it') + '.',
+          'Log out and delete').then(function (yes) { if (yes) { App._logoutOk = true; App.logout(); App._logoutOk = false; } });
+        return;
+      }
       var token = S.token;
       I.Api.call('logout', { token: token }, { branch: false }).catch(function () {});
       S.token = ''; S.profile = null; S.boot = null; S.index = null; S.patients = {};
@@ -184,6 +221,7 @@
         S.boot = boot; I.Store.set('boot.' + bid, boot);
         App.checkVersions(boot.appVersion);
         App.prefetchScreens();
+        I.Outbox.flush();
         if (App.callsOnly()) { if (changed) App.render(); return; }
         var res = I.applyIndex(ix);
         if (res === 'need-full') return App.refreshIndex(true).then(function () { App.render(); });
@@ -265,15 +303,10 @@
         return h('label', { class: 'branchsel' }, I.icon('branches', 15), sel);
       }
       var callsOnly = App.callsOnly();
-      var items = NAV.filter(function (n) {
-        if (callsOnly) return n.page === 'calls';               // Reception: the Calls page and nothing else
-        if (n.superOnly) return p.user.is_super;
-        if (!n.perm) return true;
-        return [].concat(n.perm).some(I.can);
-      });
+      var secs = callsOnly ? [{ id: 'calls', label: 'Discharge calls', short: 'Calls', ico: 'phone', pages: [{ page: 'calls' }] }] : visibleSections();
       var nav = h('nav', { class: 'navlist', 'aria-label': 'Main' });
-      items.forEach(function (n) {
-        nav.appendChild(h('a', { href: '#/' + n.page, 'data-page': n.page }, I.icon(n.ico), h('span', null, n.label)));
+      secs.forEach(function (sec) {
+        nav.appendChild(h('a', { href: '#/' + sec.pages[0].page, 'data-sec': sec.id }, I.icon(sec.ico), h('span', null, sec.label)));
       });
       var initials = String(p.user.display_name || p.user.username).split(/\s+/).map(function (w) { return w.charAt(0); }).join('').slice(0, 2).toUpperCase();
       var side = h('aside', { class: 'sidenav' },
@@ -284,18 +317,32 @@
         h('div', { class: 'side-user' }, h('span', { class: 'avatar' }, initials),
           h('span', { class: 'who' }, h('b', null, p.user.display_name), h('span', null, entry.role)),
           h('button', { class: 'iconbtn', title: 'Log out', 'aria-label': 'Log out', onclick: App.logout }, I.icon('logout'))));
+      // Phone bottom bar: Home, Patients, Feedback, ER, More.
       var bottom = h('nav', { class: 'bottomnav', 'aria-label': 'Main' });
-      if (!callsOnly) items.filter(function (n) { return ['home', 'patients', 'calls', 'general', 'upload'].indexOf(n.page) >= 0; }).forEach(function (n) {
-        bottom.appendChild(h('a', { href: '#/' + n.page, 'data-page': n.page }, I.icon(n.ico, 20), h('span', null, n.short || n.label)));
-      });
-      var more = items.filter(function (n) { return ['dashboard', 'bedready', 'estimate', 'tat', 'complaints', 'quality', 'settings', 'inventory', 'exports', 'mail', 'health', 'users', 'system', 'branches'].indexOf(n.page) >= 0; });
-      if (more.length) bottom.appendChild(h('a', { href: '#/more', 'data-page': 'more' }, I.icon('more', 20), h('span', null, 'More')));
+      if (!callsOnly) {
+        var mainIds = ['home', 'patients', 'feedback', 'er'];
+        secs.filter(function (sec) { return mainIds.indexOf(sec.id) >= 0; }).forEach(function (sec) {
+          bottom.appendChild(h('a', { href: '#/' + sec.pages[0].page, 'data-sec': sec.id }, I.icon(sec.ico, 20), h('span', null, sec.short || sec.label)));
+        });
+        bottom.appendChild(h('a', { href: '#/more', 'data-sec': 'more' }, I.icon('more', 20), h('span', null, 'More')));
+      }
+      var outPill = h('button', { class: 'outpill hidden', id: 'outpill', title: 'Saved on this device, waiting for the network', onclick: function () { I.Outbox.flush(); } });
+      function showOut() {
+        var n = I.Outbox.count();
+        outPill.classList.toggle('hidden', !n);
+        I.clear(outPill).appendChild(I.icon('cloudoff', 15));
+        outPill.appendChild(document.createTextNode(n + ' waiting to send'));
+      }
+      I.Outbox.listeners = [showOut];
+      showOut();
       var main = h('main', { class: 'main', id: 'main' });
       var top = h('header', { class: 'topbar' },
         h('a', { class: 'top-brand', href: '#/home' }, h('img', { src: 'img/mark.png', alt: '', width: 26, height: 26 }), h('span', { class: 'wordmark' }, 'MAHS ICC')),
         branchControl(),
         h('span', { id: 'refreshing', class: 'refreshing' }),
         h('span', { class: 'spacer' }),
+        outPill,
+        !callsOnly && I.can('upload') ? h('a', { class: 'btn small topupload', href: '#/upload', title: 'Upload HIS files' }, I.icon('upload', 15), h('span', null, 'Upload')) : null,
         h('button', { class: 'iconbtn top-logout', title: 'Log out', 'aria-label': 'Log out', onclick: App.logout }, I.icon('logout')));
       I.clear(root).appendChild(h('div', { class: 'shell' }, side,
         h('div', { class: 'mainwrap' }, h('div', { class: 'brandline top-line' }), top, main, App.footer()), bottom));
@@ -316,18 +363,27 @@
       var main = document.getElementById('main');
       if (!main) return;
       var r = I.route();
-      document.querySelectorAll('[data-page]').forEach(function (a) {
-        a.classList.toggle('active', a.getAttribute('data-page') === r.page || (r.page === 'patient' && a.getAttribute('data-page') === 'patients'));
-      });
+      var sec = r.page === 'more' ? 'more' : sectionOf(r.page);
+      document.querySelectorAll('[data-sec]').forEach(function (a) { a.classList.toggle('active', a.getAttribute('data-sec') === sec); });
       var view = window.Views[r.page] || window.Views.home;
       if (App.callsOnly()) view = window.Views.calls;           // Reception opens only the Calls page
       I.clear(main);
       if (!S.boot) { main.appendChild(h('div', { class: 'muted' }, h('span', { class: 'spin' }), ' Loading branch…')); return; }
+      // Section tabs (for example Feedback: Floor round, All feedback, Google reviews, Complaints, Tablet feedback)
+      var cur = App.callsOnly() ? null : visibleSections().filter(function (x) { return x.id === sec; })[0];
+      if (cur && cur.pages.length > 1 && r.page !== 'patient') {
+        var tabs = h('nav', { class: 'sectabs', 'aria-label': cur.label });
+        cur.pages.forEach(function (pg) {
+          tabs.appendChild(h('a', { href: '#/' + pg.page, class: pg.page === r.page ? 'on' : null, 'aria-current': pg.page === r.page ? 'page' : null }, pg.label));
+        });
+        main.appendChild(tabs);
+      }
       try { view(main, r.arg); } catch (e) { main.appendChild(h('div', { class: 'msg err' }, 'Screen error: ' + I.errText(e))); console.error(e); }
       window.scrollTo(0, 0);
     }
   };
 
+  App.sections = visibleSections;
   window.App = App;
   document.addEventListener('DOMContentLoaded', App.init);
 })();

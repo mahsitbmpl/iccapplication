@@ -59,9 +59,16 @@
     box: '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>',
     phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
     back: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+    er: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 8v8"/><path d="M8 12h8"/>',
     clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
     rupee: '<path d="M6 3h12"/><path d="M6 8h12"/><path d="m6 13 8.5 8"/><path d="M6 13h3"/><path d="M9 13c6.667 0 6.667-10 0-10"/>',
     file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h2M14 13h2M8 17h2M14 17h2"/>',
+    feedback: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8M8 13h5"/>',
+    pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+    cloudoff: '<path d="m2 2 20 20"/><path d="M5.78 5.78A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.31-.2"/><path d="M21.53 16.11A4.5 4.5 0 0 0 17.5 10h-1.79A7 7 0 0 0 9.5 5.06"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    pdf: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 15h6M9 18h4"/>',
     edit: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
     chevron: '<path d="m9 18 6-6-6-6"/>'
   };
@@ -85,8 +92,13 @@
     get: function (k, def) { try { var v = localStorage.getItem('icc.' + k); return v === null ? def : JSON.parse(v); } catch (e) { return def; } },
     set: function (k, v) { try { localStorage.setItem('icc.' + k, JSON.stringify(v)); } catch (e) { /* storage full: ignore */ } },
     del: function (k) { localStorage.removeItem('icc.' + k); },
-    clearAll: function () {
-      Object.keys(localStorage).forEach(function (k) { if (k.indexOf('icc.') === 0) localStorage.removeItem(k); });
+    /** keepOutbox: records saved on the device and not sent yet stay (session ended, same user logs in again). */
+    clearAll: function (keepOutbox) {
+      Object.keys(localStorage).forEach(function (k) {
+        if (k.indexOf('icc.') !== 0) return;
+        if (keepOutbox && k.indexOf('icc.outbox.') === 0) return;
+        localStorage.removeItem(k);
+      });
     }
   };
 
@@ -297,7 +309,98 @@
     }, Promise.resolve());
   }
 
+  /* ---------- libraries loaded only when needed (Excel styling, PDF) ---------- */
+  var LIBS = {
+    exceljs: { src: 'js/vendor/exceljs.min.js', ready: function () { return window.ExcelJS; } },
+    jspdf: { src: 'js/vendor/jspdf.umd.min.js', ready: function () { return window.jspdf && window.jspdf.jsPDF; } }
+  };
+  var libWait = {};
+  function loadLib(name) {
+    var L = LIBS[name];
+    if (L.ready()) return Promise.resolve(L.ready());
+    if (libWait[name]) return libWait[name];
+    libWait[name] = new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = L.src;
+      s.onload = function () { L.ready() ? resolve(L.ready()) : reject(new Error('The ' + name + ' library did not start.')); };
+      s.onerror = function () { delete libWait[name]; reject(new Error('Could not load the ' + name + ' library. Check the connection and try again.')); };
+      document.head.appendChild(s);
+    });
+    return libWait[name];
+  }
+
+  /** Client id for a new record: the server saves a record sent twice only once. */
+  function cid() {
+    var r = '';
+    try { var a = new Uint32Array(2); crypto.getRandomValues(a); r = a[0].toString(36) + a[1].toString(36); }
+    catch (e) { r = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2); }
+    return 'c' + Date.now().toString(36) + r.slice(0, 12);
+  }
+
+  /**
+   * Offline saving. A new record saved without a network is kept on this device (per user) and sent
+   * when the network returns. Each record carries its client id, so a resend never makes a duplicate.
+   */
+  var Outbox = {
+    listeners: [],
+    key: function () { return 'outbox.' + (State.profile && State.profile.user ? State.profile.user.user_id : 'x'); },
+    list: function () { return Store.get(Outbox.key(), []); },
+    count: function () { return Outbox.list().length; },
+    put: function (list) { Store.set(Outbox.key(), list); Outbox.listeners.forEach(function (f) { try { f(list); } catch (e) { /* ignore */ } }); },
+    add: function (item) { var l = Outbox.list(); l.push(item); Outbox.put(l); },
+    remove: function (id) { Outbox.put(Outbox.list().filter(function (x) { return x.id !== id; })); },
+    busy: false,
+    /** Send the waiting records one by one. Network trouble: stop and try later. */
+    flush: function () {
+      if (Outbox.busy || !State.token || !Outbox.count()) return Promise.resolve(0);
+      if (navigator.onLine === false) return Promise.resolve(0);
+      Outbox.busy = true;
+      var sent = 0;
+      function next() {
+        var item = Outbox.list()[0];
+        if (!item) return Promise.resolve();
+        return Api.call(item.action, item.body, { branch: false }).then(function (d) {
+          Outbox.remove(item.id); sent++;
+          if (item.done) try { item.done(d); } catch (e) { /* ignore */ }
+          return next();
+        }).catch(function (e) {
+          if (e.code === 'NETWORK' || e.code === 'BUSY' || e.code === 'SESSION') throw e;
+          // Refused by the server (for example already taken): keep a note, drop the item.
+          Outbox.remove(item.id);
+          var failed = Store.get('outfail.' + Outbox.key(), []);
+          failed.unshift({ label: item.label, error: errText(e), at: Date.now() });
+          Store.set('outfail.' + Outbox.key(), failed.slice(0, 20));
+          toast(item.label + ' was not saved: ' + errText(e), true);
+          return next();
+        });
+      }
+      return next().catch(function () { /* try again later */ }).then(function () {
+        Outbox.busy = false;
+        if (sent) toast(sent + ' record' + (sent > 1 ? 's' : '') + ' saved on this device ' + (sent > 1 ? 'are' : 'is') + ' now sent');
+        return sent;
+      });
+    }
+  };
+  window.addEventListener('online', function () { setTimeout(Outbox.flush, 1500); });
+  setInterval(function () { if (Outbox.count()) Outbox.flush(); }, 45000);
+
+  /**
+   * Save that also works offline: sends now; without a network the record waits on this device.
+   * Resolves with the server answer, or {queued: true}.
+   */
+  function saveOrQueue(action, body, label) {
+    body = Object.assign({ branchId: State.branchId, cid: body.cid || cid() }, body);
+    var item = { id: body.cid, action: action, body: body, label: label || 'Record', at: Date.now() };
+    if (navigator.onLine === false) { Outbox.add(item); return Promise.resolve({ queued: true, cid: body.cid }); }
+    return Api.call(action, body, { branch: false, timeoutMs: 60000 }).catch(function (e) {
+      if (e.code !== 'NETWORK') throw e;
+      Outbox.add(item);
+      return { queued: true, cid: body.cid };
+    });
+  }
+
   window.ICC = {
+    loadLib: loadLib, cid: cid, Outbox: Outbox, saveOrQueue: saveOrQueue,
     swr: swr, prefetch: prefetch, swrClear: swrClear,
     h: h, icon: icon, clear: clear, $: $, fmtD: fmtD, fmtDT: fmtDT, dayStart: dayStart, Store: Store, State: State, Api: Api,
     ApiError: ApiError, toast: toast, errText: errText, modal: modal, confirmBox: confirmBox, can: can,

@@ -9,8 +9,8 @@
 
   var SECTION_ORDER = ['active_feedback', 'google_review', 'discharge_call', 'night_ipd', 'complaint', 'dama_dor', 'room_upgrade', 'wow',
     'video_feedback', 'loyalty', 'lead_homecare', 'lead_campaign', 'lead_success', 'pcc', 'tablet'];
-  var GENERAL_KINDS = ['google_review', 'active_feedback', 'complaint', 'night_opd', 'lama', 'lead_success', 'training',
-    'special_activity', 'ambulance_108', 'care_coach'];
+  // Version 5.3: feedback (floor round, Google reviews, complaints) moved to the Feedback section.
+  var GENERAL_KINDS = ['training', 'special_activity', 'care_coach', 'ambulance_108', 'lead_success', 'night_opd', 'lama'];
 
   function forms() { return (S.boot && S.boot.forms) || { forms: [], manual: [] }; }
   function formDef(kind) { return forms().forms.filter(function (f) { return f.kind === kind; })[0]; }
@@ -58,6 +58,8 @@
       if (s === 'closed') out.push(h('span', { class: 'badge grey' }, 'Discharged' + (rec.dod ? ' ' + rec.dod : '')));
       if (s === 'stayed') out.push(h('span', { class: 'badge ok' }, 'Counselled and stayed'));
     }
+    if (rec.data && rec.data.round) out.push(h('span', { class: 'badge navy' }, 'Signed'));
+    if (rec.data && rec.data.resolved) out.push(h('span', { class: 'badge ' + (rec.data.resolved === 'Yes' ? 'ok' : 'warn') }, 'Resolved: ' + rec.data.resolved));
     if (rec.k === 'discharge_call') {
       var d = rec.data || {};
       out.push(h('span', { class: 'badge grey' }, 'Try ' + (d.attempt || 1)));
@@ -308,8 +310,11 @@
           if (o.onSaved) o.onSaved(null);
         }
         I.toast('Saving ' + def.label + '…');
-        I.Api.call('saveActivity', { kind: def.kind, act_id: rec ? rec.id : '', admn_no: p ? p.admn_no : '', day: v.day,
-          floor: v.floor, data: v.data, manual: v.manual }).then(function (d) {
+        var body = { kind: def.kind, act_id: rec ? rec.id : '', admn_no: p ? p.admn_no : '', day: v.day, floor: v.floor, data: v.data, manual: v.manual };
+        // New records also save without a network (version 5.3): they wait on the device and go when it returns.
+        var sending = rec ? I.Api.call('saveActivity', body) : I.saveOrQueue('saveActivity', body, def.label + (p ? ' · ' + p.name : ''));
+        sending.then(function (d) {
+          if (d.queued) { I.toast('No network: ' + def.label + ' saved on this device. It is sent when the network is back.'); return; }
           if (d.picks) S.boot.settings.pick_lists = d.picks;
           if (d.patient) { S.patients[d.patient.admn_no] = d.patient; }
           I.toast(d.complaint ? Views._cmpSentText(d.complaint) : rec ? 'Changes saved' : 'Saved');
@@ -371,7 +376,35 @@
     row('By', rec.u);
     if (rec.floor) row('Floor', rec.floor);
     if (rec.data && rec.data.manual) { row('Patient', rec.data.manual.name); row('UHID', rec.data.manual.uhid); row('Age/ Sex', rec.data.manual.age_sex); row('Contact', rec.data.manual.contact); }
-    if (def) def.fields.forEach(function (f) { row(f.l, f.t === 'stars' && rec.data[f.k] !== '' ? starText(rec.data[f.k]) : rec.data[f.k]); });
+    var round = rec.data && rec.data.round;
+    if (rec.data && rec.data.snap && rec.admn) {
+      var sn = rec.data.snap;
+      row('Patient', (rec.name || sn.name || '') + ' · IP ' + rec.admn + (rec.umr || sn.umr_no ? ' · UMR ' + (rec.umr || sn.umr_no) : ''));
+      row('Bed / unit', [sn.bed, sn.unit].filter(String).join(' · '));
+      if (sn.consultant) row('Consultant', sn.consultant);
+    }
+    if (round) {
+      var svc = (S.boot.round && S.boot.round.services) || [];
+      var sv = h('div', { class: 'svcview' });
+      svc.forEach(function (x) {
+        var ok = rec.data.services[x.k] === 'ok';
+        sv.appendChild(h('span', { class: 'svcpill ' + (ok ? 'ok' : 'bad') }, I.icon(ok ? 'check' : 'x', 14), x.l));
+      });
+      dl.appendChild(h('dt', null, 'Services')); dl.appendChild(h('dd', null, sv));
+      row('Bill explained', rec.data.bill);
+      row('Remarks', rec.data.remarks);
+      row('Positive/Negative', rec.st);
+      row('Department', rec.dep);
+      row('Signed by', rec.data.signer + ' (' + rec.data.relation + ')');
+      var sigBox = h('div', { class: 'sigview' }, h('span', { class: 'muted small' }, 'Loading signature…'));
+      dl.appendChild(h('dt', null, 'Signature')); dl.appendChild(h('dd', null, sigBox));
+      I.Api.call('roundSigs', { ids: [rec.data.sig] }).then(function (d) {
+        I.clear(sigBox);
+        var b = d.sigs[rec.data.sig];
+        sigBox.appendChild(b ? h('img', { src: 'data:image/png;base64,' + b, alt: 'Signature of ' + rec.data.signer, width: 240, height: 80 }) : h('span', { class: 'muted small' }, 'Signature picture not found.'));
+      }).catch(function () { I.clear(sigBox).appendChild(h('span', { class: 'muted small' }, 'Signature not loaded (no connection).')); });
+    } else if (def) def.fields.forEach(function (f) { row(f.l, f.t === 'stars' && rec.data[f.k] !== '' ? starText(rec.data[f.k]) : rec.data[f.k]); });
+    if (rec.data && rec.data.resolved) row('Resolved', rec.data.resolved + (rec.data.resolved_remark ? ': ' + rec.data.resolved_remark : '') + (rec.data.resolved_by ? ' · ' + rec.data.resolved_by + ' ' + I.fmtDT(rec.data.resolved_ts) : ''));
     if (rec.k === 'tablet') {
       row('Score', rec.data.score);
       row('Feedback', rec.data.feedback);
@@ -391,10 +424,47 @@
     var editable = def && rec.k !== 'discharge_call' && rec.k !== 'complaint' && !cmp && canChange(rec) && !(patient && patient.fromHistory);
     if (editable) {
       acts.unshift({ label: 'Remove', danger: true, onClick: function () { removeRecord(rec, onChange); return true; } });
-      acts.push({ label: 'Change', primary: true, onClick: function () { openForm({ kind: rec.k, rec: rec, patient: patient, onSaved: onChange }); return true; } });
+      if (!round) acts.push({ label: 'Change', primary: true, onClick: function () { openForm({ kind: rec.k, rec: rec, patient: patient, onSaved: onChange }); return true; } });
+    }
+    // Version 5.3: ICC marks feedback resolved later (no new signature).
+    var resPerm = rec.k === 'google_review' ? 'google_reviews' : rec.k === 'discharge_call' ? 'discharge_calls' : 'active_feedback';
+    if (['active_feedback', 'google_review', 'discharge_call'].indexOf(rec.k) >= 0 && (I.can(resPerm) || I.can('close_complaints')) && !(patient && patient.fromHistory)) {
+      acts.splice(acts.length - (canSend ? 1 : 0), 0, { label: rec.data && rec.data.resolved ? 'Change resolved' : 'Resolved?', onClick: function () { resolveDialog(rec, onChange); return true; } });
     }
     I.modal(label(rec.k), dl, acts);
   }
+
+  function resolveDialog(rec, onChange) {
+    var val = rec.data.resolved || '';
+    var seg = h('div', { class: 'seg big', role: 'group', 'aria-label': 'Resolved' });
+    function draw() {
+      I.clear(seg);
+      ['Yes', 'No'].forEach(function (x) { seg.appendChild(h('button', { type: 'button', class: val === x ? 'on' : '', onclick: function () { val = x; draw(); } }, x)); });
+    }
+    draw();
+    var remark = h('textarea', { rows: 3, value: rec.data.resolved_remark || '', placeholder: 'What was done' });
+    var err = h('div');
+    I.modal('Resolved?', h('div', null, h('p', { class: 'small muted' }, summary(rec.k, rec.data) || label(rec.k)), err, seg,
+      h('label', { class: 'f' }, h('span', null, 'Remarks'), remark)), [
+      { label: 'Cancel' },
+      { label: 'Save', primary: true, onClick: function () {
+        if (!val) { I.clear(err).appendChild(h('div', { class: 'msg err' }, 'Choose Yes or No.')); return false; }
+        return I.Api.call('resolveFeedback', { act_id: rec.id, resolved: val, remark: remark.value.trim() }).then(function (d) {
+          rec.data = d.activity.data;
+          S.patients = {};
+          I.toast('Saved');
+          if (onChange) onChange(d);
+          return true;
+        }).catch(function (e) { I.clear(err).appendChild(h('div', { class: 'msg err' }, I.errText(e))); return false; });
+      } }
+    ]);
+  }
+
+  Views._showRecord = showRecord;
+  Views._openForm = openForm;
+  Views._summary = summary;
+  Views._stBadge = stBadge;
+  Views._label = label;
 
   /* ================= PATIENT CARD SECTIONS ================= */
 
@@ -405,6 +475,17 @@
     var acts = (p.acts || []).slice().sort(function (a, b) { return b.ts - a.ts; });
     // Add buttons for the forms this user may fill for this patient.
     var add = h('div', { class: 'addbar' });
+    var today0 = today();
+    if (p.status === 'IN' && !hist && I.can('active_feedback') && Views._roundDialog) {
+      var doneToday = (p.acts || []).some(function (a) { return a.k === 'active_feedback' && a.d === today0 && a.data && a.data.round; });
+      add.appendChild(h('button', { class: 'chip add', disabled: doneToday ? 'disabled' : null, title: doneToday ? 'Taken today' : null, onclick: function () {
+        Views._roundDialog({ admn: p.admn_no, umr: p.umr_no, name: p.name, bed: p.fields.bed.value, unit: p.fields.unit.value }, today0, function () {
+          delete S.patients[p.admn_no];
+          if (I.route().page === 'patient') Views.patient(I.clear(document.getElementById('main')), p.admn_no);
+          window.App.dataChanged();
+        });
+      } }, I.icon('pen', 14), doneToday ? 'Floor round done today' : 'Floor round'));
+    }
     SECTION_ORDER.forEach(function (k) {
       if (k === 'tablet') return;
       if (k === 'discharge_call') {
@@ -412,7 +493,7 @@
         return;
       }
       var def = formDef(k);
-      if (!def || !I.can(def.perm) || hist) return;
+      if (!def || !I.can(def.perm) || hist || def.retired) return;
       if (k === 'dama_dor' && p.status !== 'IN') return;
       add.appendChild(h('button', { class: 'chip add', onclick: function () { openForm({ kind: k, patient: p, onSaved: onChange }); } }, '+ ' + def.label));
     });
@@ -585,22 +666,31 @@
 
   /* ================= GENERAL AREA ================= */
 
-  Views.general = function (main, arg) {
-    var kinds = GENERAL_KINDS.filter(function (k) { var d = formDef(k); return d && I.can(d.perm); });
+  Views.greviews = function (main) {
+    Views.general(main, 'google_review', { only: true, title: 'Google reviews', sub: 'Reviews with the patient\'s UMR No, IP No, consultant and bed.' });
+  };
+
+  Views.general = function (main, arg, opts) {
+    opts = opts || {};
+    var kinds = (opts.only ? [arg] : GENERAL_KINDS).filter(function (k) { var d = formDef(k); return d && I.can(d.perm); });
     var kind = kinds.indexOf(arg) >= 0 ? arg : (sessionStorage.getItem('icc.genk') && kinds.indexOf(sessionStorage.getItem('icc.genk')) >= 0 ? sessionStorage.getItem('icc.genk') : kinds[0]);
-    main.appendChild(h('div', { class: 'pagehead' }, h('div', null, h('h1', null, 'General'),
-      h('div', { class: 'sub' }, 'Records without a patient from HIS: on-floor feedback, Google reviews, Night OPD, LAMA, training and daily counts'))));
+    main.appendChild(h('div', { class: 'pagehead' }, h('div', null, h('h1', null, opts.title || 'Training & activities'),
+      h('div', { class: 'sub' }, opts.sub || 'Training, special activities, daily counts and success-story leads. Older Night OPD and LAMA records are here too.'))));
     if (!kinds.length) { main.appendChild(h('div', { class: 'msg' }, 'You have no ticks for these records.')); return; }
-    var tabs = h('div', { class: 'tabs scroll' });
-    kinds.forEach(function (k) {
-      tabs.appendChild(h('button', { class: k === kind ? 'on' : '', onclick: function () { sessionStorage.setItem('icc.genk', k); I.go('general/' + k); } }, label(k)));
-    });
-    main.appendChild(tabs);
+    if (!opts.only) {
+      var tabs = h('div', { class: 'tabs scroll' });
+      kinds.forEach(function (k) {
+        tabs.appendChild(h('button', { class: k === kind ? 'on' : '', onclick: function () { sessionStorage.setItem('icc.genk', k); I.go('general/' + k); } }, label(k)));
+      });
+      main.appendChild(tabs);
+    }
     var def = formDef(kind);
     var from = h('input', { type: 'date', value: today(), max: today() });
     var to = h('input', { type: 'date', value: today(), max: today() });
     var listBox = h('div');
-    var addBtn = h('button', { class: 'btn primary', onclick: function () { openForm({ kind: kind, onSaved: load }); } }, '+ Add ' + def.label);
+    var addBtn = def.retired
+      ? h('span', { class: 'small' }, 'New ' + def.label + ' records are entered in ', I.can('er_register') ? h('a', { href: '#/er' }, 'Emergency (ER)') : 'Emergency (ER)', '. Older records are below.')
+      : h('button', { class: 'btn primary', onclick: function () { openForm({ kind: kind, onSaved: load }); } }, '+ Add ' + def.label);
     main.appendChild(h('div', { class: 'card' },
       h('div', { class: 'toolbar' }, addBtn, h('span', { class: 'spacer' }),
         h('label', { class: 'f inline' }, h('span', null, 'From'), from), h('label', { class: 'f inline' }, h('span', null, 'To'), to)),
@@ -614,11 +704,16 @@
         if (!recs.length) { listBox.appendChild(h('p', { class: 'muted' }, 'No ' + def.label + ' records for these dates.')); return; }
         var ul = h('ul', { class: 'reclist' });
         recs.forEach(function (r) {
+          var sn = (r.data && r.data.snap) || {};
           var who = r.data && r.data.manual ? r.data.manual.name + (r.data.manual.uhid ? ' (' + r.data.manual.uhid + ')' : '')
             : r.admn ? r.name + ' (' + r.admn + ')' : '';
-          ul.appendChild(h('li', { tabindex: 0, onclick: function () { if (r.admn) I.go('patient/' + encodeURIComponent(r.admn)); else showRecord(r, load); } },
+          // Version 5.3: Google review shows the patient's details.
+          var det = kind === 'google_review' && r.admn ? h('div', { class: 'small ptdet' }, 'UMR ' + (r.umr || sn.umr_no || '—') + ' · IP ' + r.admn +
+            (sn.consultant ? ' · ' + sn.consultant : '') + (sn.bed ? ' · bed ' + sn.bed : '') + (r.floor ? ' · ' + r.floor : '')) : null;
+          ul.appendChild(h('li', { tabindex: 0, onclick: function () { if (r.admn && kind !== 'google_review') I.go('patient/' + encodeURIComponent(r.admn)); else showRecord(r, load); } },
             h('div', { class: 'recmain' }, h('span', { class: 'rectext' }, (who ? who + ' · ' : '') + (summary(kind, r.data) || def.label)), stBadge(r),
               r.manual ? h('span', { class: 'badge warn' }, 'Not from HIS') : null),
+            det,
             h('div', { class: 'small muted' }, fmtDay(r.d) + (r.floor ? ' · ' + r.floor : '') + ' · ' + r.u)));
         });
         listBox.appendChild(ul);

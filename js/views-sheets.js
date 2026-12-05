@@ -121,7 +121,8 @@
       if (!xlsxReady()) return;
       dl.disabled = true;
       I.Api.call('estimateSheet', { excel: true }).then(function (d) {
-        window.XLSX.writeFile(window.XlsxExport.buildEstimate(d), 'Daily Estimate Sheet ' + d.today + (S.boot.branch ? ' - ' + S.boot.branch.name : '') + '.xlsx');
+        return window.XlsxExport.save(window.XlsxExport.buildEstimate(d), 'Daily Estimate Sheet ' + d.today + (S.boot.branch ? ' - ' + S.boot.branch.name : '') + '.xlsx',
+          { title: 'Daily Estimate Sheet', period: d.today, freezeCols: 4 });
       }).catch(function (e) { I.toast(I.errText(e), true); }).then(function () { dl.disabled = false; });
     });
     load();
@@ -247,7 +248,8 @@
       var month = day.slice(0, 7);
       I.Api.call('tatMonth', { month: month }).then(function (d) {
         var title = 'Discharge Excel Sheet ' + dmy(day).slice(3).replace('-', '.');
-        window.XLSX.writeFile(window.XlsxExport.buildTat(d, title), 'Discharge TAT ' + dmy(month + '-01').slice(3) + (S.boot.branch ? ' - ' + S.boot.branch.name : '') + '.xlsx');
+        return window.XlsxExport.save(window.XlsxExport.buildTat(d, title), 'Discharge TAT ' + dmy(month + '-01').slice(3) + (S.boot.branch ? ' - ' + S.boot.branch.name : '') + '.xlsx',
+          { title: 'Discharge TAT', period: dmy(month + '-01').slice(3), freezeCols: 4 });
       }).catch(function (e) { I.toast(I.errText(e), true); }).then(function () { dl.disabled = false; });
     });
     load();

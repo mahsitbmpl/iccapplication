@@ -29,6 +29,8 @@
       return h('button', { onclick: function () { I.go('patients/' + list); } },
         h('span', { class: 'ic' }, I.icon(ico, 20)), h('span', null, h('span', { class: 'n' }, n), h('span', { class: 'l' }, label)));
     }
+    var todo = Views._todoCard();
+    if (todo) main.appendChild(todo);
     main.appendChild(h('div', { class: 'today' }, tile('bed', k.inhouse, 'In-house', 'inhouse'), tile('admitted', k.admitted, 'Admitted today', 'admitted'),
       tile('transfer', k.transferred, 'Transferred today', 'transferred'), tile('discharged', k.discharged, 'Discharged today', 'discharged')));
     if (k.notin) {
@@ -94,10 +96,91 @@
     main.appendChild(h('div', { class: 'cols' }, left, right));
   };
 
+  /* ================= HOME TO-DO (version 5.3) ================= */
+
+  /** What is left today, in big buttons for the tablet: floor round per floor, open negatives, complaints, uploads. */
+  Views._todoCard = function () {
+    var box = h('div', { class: 'todo' });
+    var card = h('section', { class: 'card todocard', 'aria-label': 'To do today' }, h('div', { class: 'row between' }, h('h2', null, 'To do today'),
+      I.can('upload') ? h('a', { class: 'btn primary', href: '#/upload' }, I.icon('upload', 16), 'Upload HIS files') : null), box);
+    function item(ico, big, label, sub, href, tone) {
+      return h('a', { class: 'todoitem' + (tone ? ' ' + tone : ''), href: '#/' + href }, h('span', { class: 'ti-ico' }, I.icon(ico, 20)),
+        h('span', { class: 'ti-txt' }, h('b', null, big), h('span', null, label), sub ? h('small', null, sub) : null));
+    }
+    function draw(d) {
+      I.clear(box);
+      // HIS uploads still missing today
+      var up = (S.boot.uploads && S.boot.uploads.boxes) || {}, miss = [];
+      ['admission', 'bed_occupancy', 'transfer', 'discharge'].forEach(function (ft) {
+        var b = up[ft];
+        if (b && !b.Morning) miss.push(b.label);
+      });
+      if (I.can('upload') && miss.length) box.appendChild(item('upload', miss.length + ' file' + (miss.length > 1 ? 's' : ''), 'HIS upload due', miss.join(', '), 'upload', 'warn'));
+      (d ? d.round : []).forEach(function (f) {
+        var left = Math.max(0, f.inHouse - f.done - f.skipped);
+        box.appendChild(item('feedback', f.done + ' / ' + f.inHouse, 'Floor round · ' + f.floor, left ? left + ' left' + (f.skipped ? ', ' + f.skipped + ' not in room' : '') : 'Done' + (f.skipped ? ' (' + f.skipped + ' not in room)' : ''),
+          'round/' + encodeURIComponent(f.floor), left ? '' : 'done'));
+      });
+      if (d && d.negOpen) box.appendChild(item('alert', String(d.negOpen), 'Negative feedback not resolved', 'last 7 days', 'feedback/open', 'bad'));
+      if (d && d.complaintsOpen) box.appendChild(item('clipboard', String(d.complaintsOpen), 'Complaints open', 'with HOD or awaiting closure', 'complaints', 'warn'));
+      if (d && d.tempWaiting) box.appendChild(item('patients', String(d.tempWaiting), 'Temporary cards', 'waiting for HIS', 'patients/temp', ''));
+      if (!box.children.length) box.appendChild(h('p', { class: 'muted small' }, d ? 'Nothing pending right now.' : 'Loading…'));
+    }
+    draw(null);
+    I.swr('todo', {}, function (d) { draw(d); }).catch(function () { if (!box.children.length || /Loading/.test(box.textContent)) draw({ round: [] }); });
+    return card;
+  };
+
+  /** Temporary card for a patient not in the HIS files yet (version 5.3). */
+  Views._tempPatient = function (prefill) {
+    var err = h('div');
+    var f = {};
+    function inp(k, label, attrs) {
+      f[k] = h('input', Object.assign({ type: 'text', autocomplete: 'off' }, attrs || {}));
+      return h('label', { class: 'f' }, h('span', null, label), f[k]);
+    }
+    var bedDl = h('datalist', { id: 'tmp-beds' }), docDl = h('datalist', { id: 'tmp-docs' });
+    var body = h('div', null,
+      h('p', { class: 'small muted' }, 'For a patient who is not in the HIS files yet. The card shows "Waiting for HIS" and joins the HIS record at the next upload: same IP No, or same UMR No admitted within 7 days.'),
+      err,
+      h('div', { class: 'grid2' },
+        inp('admn_no', 'IP No (Admn No)', { autocapitalize: 'characters', value: (prefill && prefill.admn_no) || '' }),
+        inp('umr_no', 'UMR No', { autocapitalize: 'characters' }),
+        inp('name', 'Patient name', { autocapitalize: 'words' }),
+        inp('bed', 'Bed', { list: 'tmp-beds', autocapitalize: 'characters' }),
+        inp('consultant', 'Consultant', { list: 'tmp-docs' }),
+        inp('mobile', 'Mobile (optional)', { inputmode: 'tel' })),
+      bedDl, docDl);
+    Promise.all([I.Api.call('listBeds'), I.Api.call('listDoctors')]).then(function (r) {
+      r[0].filter(function (b) { return b.active === 'Y'; }).forEach(function (b) { bedDl.appendChild(h('option', { value: String(b.bed_no) })); });
+      r[1].filter(function (d) { return d.active !== 'N' && !d.merged_into; }).forEach(function (d) { docDl.appendChild(h('option', { value: d.display_name })); });
+    }).catch(function () {});
+    I.modal('Patient not in HIS yet', body, [
+      { label: 'Cancel' },
+      { label: 'Make card', primary: true, onClick: function () {
+        var patient = {};
+        Object.keys(f).forEach(function (k) { patient[k] = f[k].value.trim(); });
+        I.clear(err);
+        return I.Api.call('addTempPatient', { patient: patient }).then(function (d) {
+          S.patients[d.patient.admn_no] = d.patient;
+          I.toast('Temporary card made');
+          window.App.dataChanged();
+          I.go('patient/' + encodeURIComponent(d.patient.admn_no));
+          return true;
+        }).catch(function (e) {
+          err.appendChild(h('div', { class: 'msg err' }, I.errText(e), e.extra && e.extra.admn_no ? h('span', null, ' ',
+            h('a', { href: '#/patient/' + encodeURIComponent(e.extra.admn_no), onclick: function () { var m = document.querySelector('.modal-bg'); if (m) m.remove(); } }, 'Open that patient')) : null));
+          return false;
+        });
+      } }
+    ]);
+  };
+
   /* ================= PATIENTS ================= */
   var QUICK = [
     ['inhouse', 'In-house'], ['admitted', 'Admitted today'], ['transferred', 'Transferred today'],
-    ['discharged', 'Discharged today'], ['night', 'Night admissions (8 PM–8 AM)'], ['notin', 'Not in latest bed list'], ['repeat', 'Repeat admissions']
+    ['discharged', 'Discharged today'], ['night', 'Night admissions (8 PM–8 AM)'], ['notin', 'Not in latest bed list'], ['repeat', 'Repeat admissions'],
+    ['temp', 'Waiting for HIS']
   ];
 
   Views.patients = function (main, arg) {
@@ -109,7 +192,8 @@
     var listBox = h('div');
     var olderBox = h('div');
     main.appendChild(h('div', { class: 'pagehead' }, h('div', null, h('h1', null, 'Patients'),
-      h('div', { class: 'sub' }, I.indexObjects().filter(function (o) { return o.status === 'IN'; }).length + ' in-house now'))));
+      h('div', { class: 'sub' }, I.indexObjects().filter(function (o) { return o.status === 'IN'; }).length + ' in-house now')),
+      I.can('edit_patient') || I.can('active_feedback') ? h('button', { class: 'btn', onclick: function () { Views._tempPatient(); } }, I.icon('plus', 16), 'Patient not in HIS yet') : null));
     main.appendChild(h('div', { class: 'card' }, h('div', { class: 'searchbox' }, I.icon('search'), input), chips, listBox, olderBox));
     function renderChips() {
       I.clear(chips);
@@ -130,7 +214,8 @@
         notin: function (o) { return o.status === 'IN' && o.in_latest === 'N'; },
         // admitted between 8 PM yesterday and 8 AM today (IST): the Night IPD feedback list
         night: function (o) { return o.admn_dt >= start - 4 * 3600000 && o.admn_dt < start + 8 * 3600000; },
-        repeat: function (o) { return o.flags.indexOf('R') >= 0 && (!deptFilter || o.department === deptFilter); }
+        repeat: function (o) { return o.flags.indexOf('R') >= 0 && (!deptFilter || o.department === deptFilter); },
+        temp: function (o) { return o.status === 'IN' && o.flags.indexOf('M') >= 0; }
       }[quick] || function () { return false; };
       return all.filter(f).sort(function (a, b) { return String(a.bed).localeCompare(String(b.bed), undefined, { numeric: true }); });
     }
@@ -180,6 +265,7 @@
     if (o.status !== 'IN') badges.push(h('span', { class: 'badge grey' }, 'Discharged ' + I.fmtD(o.dis_dt)));
     if (o.flags && o.flags.indexOf('V') >= 0) badges.push(h('span', { class: 'badge warn' }, 'VIP'));
     if (o.flags && o.flags.indexOf('R') >= 0) badges.push(h('span', { class: 'badge' }, 'Repeat'));
+    if (o.flags && o.flags.indexOf('M') >= 0) badges.push(h('span', { class: 'badge warn' }, 'Waiting for HIS'));
     if (o.status === 'IN' && o.in_latest === 'N') badges.push(h('span', { class: 'badge warn' }, 'Not in latest bed list'));
     if (o.payment_cat) badges.push(h('span', { class: 'badge grey' }, o.payment_cat));
     if (o.unit) badges.push(h('span', { class: 'badge grey' }, o.unit));
@@ -226,7 +312,7 @@
           h('span', { class: 'badge navy' }, b.payment_cat || 'Payment: unassigned'),
           h('span', { class: 'badge ' + (b.unit === 'Unassigned' ? 'warn' : 'grey') }, 'Unit: ' + b.unit),
           b.er ? h('span', { class: 'badge' }, 'Via ER') : null,
-          p.source === 'MANUAL' ? h('span', { class: 'badge warn' }, 'Not from HIS') : null,
+          p.source === 'MANUAL' ? h('span', { class: 'badge warn', title: 'Typed in by ICC. Joins the HIS record at the next upload (same IP No, or same UMR No within 7 days).' }, 'Waiting for HIS') : null,
           p.status === 'IN' && p.in_latest === 'N' ? h('span', { class: 'badge warn' }, 'Not in latest bed list since ' + p.not_in_list_since) : null,
           p.fromHistory ? h('span', { class: 'badge grey' }, 'History ' + p.fromHistory) : null))));
     box.appendChild(head);
@@ -481,6 +567,8 @@
         });
         card.appendChild(ub);
       }
+      if (r.tempMerged) card.appendChild(h('div', { class: 'msg ok small' }, r.tempMerged + ' temporary card(s) joined their HIS record' +
+        (r.tempMergedList && r.tempMergedList.length ? ' (' + r.tempMergedList.map(function (x) { return x.from + ' → ' + x.to; }).join(', ') + ', matched by UMR No)' : '') + '.'));
       if (r.recordsLinked) card.appendChild(h('div', { class: 'msg ok small' }, r.recordsLinked + ' Night OPD / LAMA record(s) made before admission are now on the patient card (matched by UHID).'));
       if (r.newDoctors.length) card.appendChild(h('div', { class: 'msg info small' }, 'New doctors learned: ' + r.newDoctors.join(', ') + '. Merge spellings in Settings > Doctors.'));
       if (r.newDepartments.length) card.appendChild(h('div', { class: 'msg info small' }, 'New departments: ' + r.newDepartments.join(', ') + ' — assign HOD in Settings > Departments.'));
@@ -521,7 +609,8 @@
       missing_mobile: 'In-house patients with missing mobile', discharge_before_admission: 'Discharge before admission',
       occupied_after_discharge: 'Bed shown occupied for a discharged patient', two_in_one_bed: 'Two patients in one bed',
       stale_open: 'Open admissions not in the bed list (no discharge yet)', unknown_bed: 'Beds not in the bed list',
-      repeat_admissions: 'Repeat admissions (in-house)'
+      repeat_admissions: 'Repeat admissions (in-house)',
+      temp_waiting: 'Temporary cards still not found in HIS after 7 days (check the IP No / UMR No typed)'
     };
     I.Api.call('dataQuality').then(function (d) {
       I.clear(box);
@@ -547,21 +636,16 @@
   /* ================= MORE (phone menu) ================= */
   Views.more = function (main) {
     main.appendChild(h('div', { class: 'pagehead' }, h('h1', null, 'More')));
+    window.App.sections().forEach(function (sec) {
+      if (['home'].indexOf(sec.id) >= 0) return;
+      var ul = h('ul', { class: 'list' });
+      sec.pages.forEach(function (pg) {
+        ul.appendChild(h('li', { onclick: function () { I.go(pg.page); } }, h('div', { class: 'pt-row' }, h('span', null, pg.label), h('span', { class: 'chev' }, I.icon('chevron')))));
+      });
+      main.appendChild(h('div', { class: 'card morecard' }, h('h2', null, I.icon(sec.ico, 18), ' ', sec.label), ul));
+    });
     var ul = h('ul', { class: 'list card' });
-    if (I.can('manage_users')) {
-      ul.appendChild(h('li', { onclick: function () { I.go('users'); } }, 'Users and permissions'));
-      ul.appendChild(h('li', { onclick: function () { I.go('system'); } }, 'System: benchmark, audit log'));
-    }
-    if (S.profile.user.is_super) ul.appendChild(h('li', { onclick: function () { I.go('branches'); } }, 'Branches'));
-    if (I.can('manage_lists') || I.can('manage_departments')) ul.appendChild(h('li', { onclick: function () { I.go('settings'); } }, 'Settings'));
-    if (I.can('inventory_training')) ul.appendChild(h('li', { onclick: function () { I.go('inventory'); } }, 'Inventory'));
-    if (I.can('view_dashboard')) ul.appendChild(h('li', { onclick: function () { I.go('dashboard'); } }, 'Dashboard'));
-    if (I.can('view_dashboard') || I.can('active_feedback') || I.can('manage_lists')) ul.appendChild(h('li', { onclick: function () { I.go('bedready'); } }, 'Bed Ready list'));
-    if (I.can('raise_complaints') || I.can('close_complaints')) ul.appendChild(h('li', { onclick: function () { I.go('complaints'); } }, 'Complaints'));
-    if (I.can('download_excel')) ul.appendChild(h('li', { onclick: function () { I.go('exports'); } }, 'Excel'));
-    ul.appendChild(h('li', { onclick: function () { I.go('quality'); } }, 'Data quality'));
-    if (I.can('mail_settings')) ul.appendChild(h('li', { onclick: function () { I.go('mail'); } }, 'Email'));
-    if (I.can('manage_users')) ul.appendChild(h('li', { onclick: function () { I.go('health'); } }, 'Health'));
+    if (I.can('upload')) ul.appendChild(h('li', { onclick: function () { I.go('upload'); } }, 'Upload HIS files'));
     ul.appendChild(h('li', { onclick: function () { window.App.showChangePassword(false); } }, 'Change my password'));
     ul.appendChild(h('li', { onclick: function () { window.App.logout(); } }, 'Log out'));
     main.appendChild(ul);

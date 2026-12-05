@@ -98,7 +98,9 @@
 
   function monthView(main, box) {
     var month = h('input', { type: 'month', value: sessionStorage.getItem('icc.dashmonth') || today().slice(0, 7), max: today().slice(0, 7) });
-    main.appendChild(h('div', { class: 'toolbar' }, h('label', { class: 'f inline' }, h('span', null, 'Month'), month)));
+    var withSig = h('input', { type: 'checkbox' });
+    main.appendChild(h('div', { class: 'toolbar' }, h('label', { class: 'f inline' }, h('span', null, 'Month'), month),
+      I.can('active_feedback') || I.can('download_excel') ? h('label', { class: 'check' }, withSig, ' Signature pictures in Active Feedback (slower)') : null));
     function load() {
       sessionStorage.setItem('icc.dashmonth', month.value);
       loading(box);
@@ -254,7 +256,9 @@
       btn.addEventListener('click', function () { build(b[0], btn); });
       list.appendChild(h('div', { class: 'card exprow' }, h('div', null, h('h2', null, b[1]), h('p', { class: 'small muted' }, b[2])), btn));
     });
-    main.appendChild(h('div', { class: 'toolbar' }, h('label', { class: 'f inline' }, h('span', null, 'Month'), month)));
+    var withSig = h('input', { type: 'checkbox' });
+    main.appendChild(h('div', { class: 'toolbar' }, h('label', { class: 'f inline' }, h('span', null, 'Month'), month),
+      I.can('active_feedback') || I.can('download_excel') ? h('label', { class: 'check' }, withSig, ' Signature pictures in Active Feedback (slower)') : null));
     main.appendChild(list);
     main.appendChild(out);
     main.appendChild(h('p', { class: 'small muted' }, 'The files hold patient names and phone numbers: keep them inside the hospital. Days already moved to History show the figures saved each night.'));
@@ -267,8 +271,22 @@
         cache[month.value] = d;
         var wb = which === 'D' ? window.XlsxExport.buildD(d) : which === 'R' ? window.XlsxExport.buildR(d, S.boot.forms.forms) : window.XlsxExport.buildA(d);
         var branch = (S.profile.branches[S.branchId] || {}).name || '';
-        window.XLSX.writeFile(wb, window.XlsxExport.fileName(which, d, branch));
-        I.clear(out).appendChild(h('div', { class: 'msg ok' }, 'Downloaded: ' + d.records.length + ' records, ' + d.days.length + ' days, ' + d.tablet.length + ' tablet rows.'));
+        var names = { D: 'Daily Report', R: 'Daily Reporting', A: 'Floor Manager monthly' };
+        var images = Promise.resolve(null);
+        if (withSig.checked && which !== 'A') {
+          var ids = d.records.filter(function (r) { return r.k === 'active_feedback' && r.data && r.data.sig; }).map(function (r) { return r.data.sig; });
+          if (ids.length) {
+            I.clear(out).appendChild(h('div', { class: 'muted' }, h('span', { class: 'spin' }), ' Signature pictures 0 of ' + ids.length + '…'));
+            images = window.XlsxExport.fetchSigs(ids, function (n, t) { I.clear(out).appendChild(h('div', { class: 'muted' }, h('span', { class: 'spin' }), ' Signature pictures ' + n + ' of ' + t + '…')); })
+              .then(function (sigs) { return { 'Active Feedback': window.XlsxExport.activeFeedbackImages(d, sigs) }; });
+          }
+        }
+        return images.then(function (imgs) {
+          I.clear(out).appendChild(h('div', { class: 'muted' }, h('span', { class: 'spin' }), ' Building the Excel file…'));
+          return window.XlsxExport.save(wb, window.XlsxExport.fileName(which, d, branch), { title: names[which], period: month.value, images: imgs || undefined });
+        }).then(function () {
+          I.clear(out).appendChild(h('div', { class: 'msg ok' }, 'Downloaded: ' + d.records.length + ' records, ' + d.days.length + ' days, ' + d.tablet.length + ' tablet rows.'));
+        });
       }).catch(function (e) { fail(out, e); }).then(function () { btn.disabled = false; });
     }
     month.addEventListener('change', function () { I.clear(out); });

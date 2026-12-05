@@ -67,7 +67,8 @@
     var floorF = h('select', null, h('option', { value: '' }, 'All floors'));
     (S.boot.depts || []).forEach(function (d) { deptF.appendChild(h('option', { value: d.name }, d.name)); });
     (S.boot.settings.report_groups || []).forEach(function (g) { floorF.appendChild(h('option', { value: g.name }, g.name)); });
-    var head = h('div', { class: 'pagehead' }, h('div', null, h('h1', null, 'Complaints'), h('div', { class: 'sub', id: 'cmpsub' }, 'Loading…')));
+    var head = h('div', { class: 'pagehead' }, h('div', null, h('h1', null, 'Complaints'), h('div', { class: 'sub', id: 'cmpsub' }, 'Loading…')),
+      I.can('raise_complaints') ? h('button', { class: 'btn primary', onclick: function () { Views._openForm({ kind: 'complaint', onSaved: function () { load(); } }); } }, I.icon('plus', 16), 'Raise complaint') : null);
     main.appendChild(head);
     var warn = h('div');
     var tabs = h('div', { class: 'tabs' });

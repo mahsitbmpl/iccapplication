@@ -63,17 +63,30 @@
 
   /* ---------- shared log layouts ---------- */
 
+  /** Active Feedback: floor round entries (version 5.3) and older entries. Signature pictures go in the last column. */
+  var SVC = [['nursing', 'Nursing'], ['doctor', 'Doctor'], ['housekeeping', 'Housekeeping'], ['food', 'Food'], ['maintenance', 'Maintenance']];
+  function okMark(v) { return v === 'ok' ? '✓' : v === 'bad' ? '✗' : ''; }
   function activeFeedback(c) {
-    return log('Active Feedback', ['S.No.', 'Month and Year', 'Date', 'Room No/ Area', 'Admitting Dr', 'Feedback', 'Positive/Negative',
-      'Department', 'Responsible HOD', 'Action Plan'], c.by('active_feedback'), function (r) {
-      var s = c.snap(r);
-      return [monthYear(r.d), dmy(r.d), r.admn ? s.bed : (r.floor + ' (on floor)'), s.consultant || '', r.data.feedback, r.st, r.dep, c.hod(r.dep), r.data.action_plan];
-    }, [6, 12, 12, 14, 22, 60, 12, 22, 20, 40]);
+    return log('Active Feedback', ['S.No.', 'Month and Year', 'Date', 'Room No/ Area', 'Patient Name', 'IP No', 'Unit', 'Admitting Dr']
+      .concat(SVC.map(function (x) { return x[1]; })).concat(['Bill explained', 'Feedback', 'Positive/Negative',
+      'Department', 'Responsible HOD', 'Action Plan', 'Relative (relation)', 'Resolved', 'Resolved remarks', 'Taken by', 'Signature']),
+      c.by('active_feedback'), function (r) {
+        var s = c.snap(r), d = r.data || {}, sv = d.services || {};
+        return [monthYear(r.d), dmy(r.d), r.admn ? s.bed : (r.floor + ' (on floor)'), r.name || '', r.admn || '', s.unit || '', s.consultant || '']
+          .concat(SVC.map(function (x) { return okMark(sv[x[0]]); }))
+          .concat([d.bill || '', d.feedback, r.st, r.dep, c.hod(r.dep), d.action_plan || '', d.signer ? d.signer + ' (' + d.relation + ')' : '',
+            d.resolved || '', d.resolved_remark || '', r.u, '']);
+      }, [6, 12, 12, 12, 24, 13, 11, 22, 9, 9, 9, 9, 9, 9, 60, 12, 22, 20, 30, 24, 9, 30, 18, 20]);
   }
 
   function googleR(c) {
-    return log('Google Reviews', ['Sr.No', 'Month& Year', 'Date', 'Pt Name', 'Comments', 'Type of feedback', 'Stars'], c.by('google_review'),
-      function (r) { return [monthYear(r.d), dmy(r.d), r.data.reviewer || r.name, r.data.review, r.st, r.data.stars]; }, [6, 12, 12, 24, 60, 14, 8]);
+    return log('Google Reviews', ['Sr.No', 'Month& Year', 'Date', 'Pt Name', 'UMR No', 'IP No', 'Consultant', 'Floor / Bed', 'Comments', 'Type of feedback', 'Stars',
+      'Resolved', 'Resolved remarks'], c.by('google_review'),
+      function (r) {
+        var s = c.snap(r);
+        return [monthYear(r.d), dmy(r.d), r.data.reviewer || r.name, r.umr || s.umr_no || '', r.admn || '', s.consultant || '',
+          [r.floor, s.bed].filter(function (x) { return x; }).join(' / '), r.data.review, r.st, r.data.stars, r.data.resolved || '', r.data.resolved_remark || ''];
+      }, [6, 12, 12, 24, 13, 13, 22, 16, 60, 14, 8, 9, 30]);
   }
 
   function loyalty(c, title) {
@@ -392,8 +405,10 @@
   X.buildA = function (d) {
     var c = prep(d), wb = window.XLSX.utils.book_new();
     add(wb, 'Summary', dashboard(d.counts, monthYear(d.from)));
-    add(wb, 'Google Reviews', log('Google Reviews', ['S.No.', 'Floor', 'Month', 'Date of Google review', 'Google review', 'Positive/ Negative', 'Floor Manager', 'Stars'],
-      c.by('google_review'), function (r) { return [r.floor, monthYear(r.d), dmy(r.d), r.data.review, r.st, r.u, r.data.stars]; }));
+    add(wb, 'Google Reviews', log('Google Reviews', ['S.No.', 'Floor', 'Month', 'Date of Google review', 'Patient Name', 'UMR No', 'IP No', 'Consultant', 'Bed',
+      'Google review', 'Positive/ Negative', 'Floor Manager', 'Stars'],
+      c.by('google_review'), function (r) { var s = c.snap(r); return [r.floor, monthYear(r.d), dmy(r.d), r.data.reviewer || r.name, r.umr || s.umr_no || '', r.admn || '',
+        s.consultant || '', s.bed || '', r.data.review, r.st, r.u, r.data.stars]; }));
     add(wb, 'PCC', pcc(c));
     add(wb, 'Wow Moment', log('Wow Moment', ['S.No.', 'Floor', 'Date of Celebration', 'Type of Celebration', 'Patient Name', 'Dr. Name', 'Remarks'],
       c.by('wow'), function (r) { return [r.floor, dmy(r.d), r.data.celebration, r.name, c.snap(r).consultant, [r.data.description, r.data.remarks].filter(String).join(' · ')]; }));
@@ -468,5 +483,351 @@
     add(wb, 'Sheet1', sheet(rows, [6, 12, 12, 26, 26, 12, 9, 10, 12, 14, 14, 14, 10, 8, 10, 8, 10, 8, 10, 8, 12, 12, 9, 9, 14, 40],
       [{ s: { r: 0, c: 0 }, e: { r: 0, c: 25 } }]));
     return wb;
+  };
+  /* ================= Version 5.2: Emergency (ER) files ================= */
+
+  function erTime(ms) {
+    if (!ms) return '';
+    return { t: 'n', v: serial(ms) % 1, z: 'h:mm AM/PM' };
+  }
+  function erAgeSex(v) { return [v.age, v.sex].filter(String).join('/'); }
+  function erTat(v) { return typeof v.tat === 'number' ? v.tat : ''; }
+
+  /** ER Footfall Tracker: the old columns, with the approved changes (Outcome and Bed apart, one Referred By). */
+  X.buildErFootfall = function (d) {
+    var head = ['Sr No', 'Date', 'ER In Time', 'Shift', 'Patient Name', 'Age', 'Sex', 'Contact No', 'MR No', 'IP No (if admitted)', 'Residency Area',
+      'Arrival Mode', '108 Call No', 'Referred By (Doctor / Hospital)', 'How Patient Came to Know', 'Case Type', 'Diagnosis', 'Triage', 'MLC', 'Payer',
+      'ER Duty Doctor', 'Consulting Doctor', 'Outcome', 'Bed No', 'ER Out Time', 'ER TAT (min)', 'LAMA / DAMA / Refer Reason', 'Counselling By',
+      'Referred To (Hospital)', 'Bill Amount (₹)', 'Follow-up Call', 'Follow-up Feedback', 'Remarks'];
+    var rows = [['ER FOOTFALL TRACKER ' + monthYear(d.month + '-01')], head];
+    d.rows.forEach(function (v, i) {
+      rows.push([i + 1, { t: 'n', v: Math.floor(serial(v.in_ts)), z: 'dd-mm-yyyy' }, erTime(v.in_ts), v.shift, v.name, v.age, v.sex, v.mobile, v.mr_no, v.admn_no,
+        v.area, v.arrival_mode, v.call_108, v.referred_by, v.how_know, v.case_type, v.diagnosis, v.triage, v.mlc, v.payer, v.er_doctor, v.consultant,
+        v.outcome, v.bed, erTime(v.out_ts), erTat(v), v.reason, v.counselled_by, v.referred_to, v.bill_amount === '' ? '' : Number(v.bill_amount),
+        v.fu_status, v.fu_note, v.remarks]);
+    });
+    var wb = window.XLSX.utils.book_new();
+    add(wb, 'ER FootFall Tracker', sheet(rows, [6, 11, 9, 7, 26, 6, 5, 13, 12, 12, 30, 18, 10, 26, 18, 18, 30, 10, 6, 14, 18, 24, 16, 8, 9, 8, 22, 16, 20, 10, 14, 30, 24]));
+    return wb;
+  };
+
+  /** ER Night Call Report: the two tables of the old sheet (night admissions, night OPD). */
+  X.buildErNight = function (d) {
+    var on = dot(d.day);
+    var rows = [['NIGHT ADMISSION PATIENT 8 PM TO 8 AM ON ' + on],
+      ['SR NO.', 'PATIENT NAME', 'AGE/SEX', 'CONSULTING DOCTER', 'REFERING DOCTER', 'DIAGNOSIS', 'BED NUMBER ICU/WARD', 'IN TIME (EMERGENCY)', 'OUT TIME (WARD)',
+        'FEEDBACK', 'RE- ASSESMENT WARD/ICU', 'FLOOR MANAGER', 'REMARKS']];
+    d.admissions.forEach(function (v, i) {
+      rows.push([i + 1, v.name, erAgeSex(v), v.consultant, v.referred_by, v.diagnosis, v.bed, erTime(v.in_ts), erTime(v.out_ts), v.fb_text, v.reassessment, v.fb_by, v.remarks]);
+    });
+    var second = rows.length;
+    rows.push(['NIGHT OPD PATIENT 8 PM TO 8 AM ON ' + on]);
+    rows.push(['SR NO.', 'PATIENT NAME', 'AGE/SEX', 'INFORMED DR NAME', 'BILL AMOUNT', 'DIAGNOSIS', 'BED NUMBER ICU/WARD', 'IN TIME (EMERGENCY)', 'OUT TIME',
+      'LAMA/ DISCHARGE', 'FEEDBACK', '', 'FLOOR MANAGER', 'REMARKS', 'CONTACT NO.']);
+    d.opd.forEach(function (v, i) {
+      rows.push([i + 1, v.name, erAgeSex(v), v.er_doctor || v.consultant, v.bill_amount === '' ? '' : Number(v.bill_amount), v.diagnosis, 'ER', erTime(v.in_ts),
+        erTime(v.out_ts), v.outcome === 'LAMA' ? 'LAMA' : 'OPD', [v.fu_status, v.fu_note].filter(String).join(': '), '', v.fu_by, v.remarks, v.mobile]);
+    });
+    var wb = window.XLSX.utils.book_new();
+    add(wb, 'ER Night Call Report', sheet(rows, [6, 26, 8, 26, 22, 30, 12, 12, 12, 34, 24, 14, 24, 14, 13],
+      [{ s: { r: 0, c: 0 }, e: { r: 0, c: 14 } }, { s: { r: second, c: 0 }, e: { r: second, c: 14 } }]));
+    return wb;
+  };
+
+  /** LAMA Tracker: the old columns, every ER LAMA / DAMA / referred out of the month. */
+  X.buildErLama = function (d) {
+    var rows = [['LAMA TRACKER ' + d.month.slice(0, 4)], ['Sr.No', 'Date of Admission', 'Date of Discharge', 'IP No', 'Patient Name', 'Admitting Doctor/Consultation By',
+      'Contact no', 'Diagnosis', 'Duty MO/Nurse', 'Counselling By', 'Reason', 'Hospitral Name', 'Department', 'Discharge Type', 'Floor Manager', 'Remarks']];
+    var n = 0;
+    d.rows.filter(function (v) { return ['LAMA', 'DAMA', 'Referred out'].indexOf(v.outcome) >= 0; }).forEach(function (v) {
+      rows.push([++n, dot(msDay(v.in_ts)), dot(msDay(v.out_ts || v.in_ts)), v.mr_no || v.admn_no, v.name, v.consultant || v.er_doctor, v.mobile, v.diagnosis,
+        v.er_doctor, v.counselled_by, v.reason, v.referred_to, 'EMR', v.outcome === 'Referred out' ? 'REFERRED' : v.outcome, v.updated_by || v.created_by,
+        [v.fu_status, v.fu_note, v.remarks].filter(String).join(' · ')]);
+    });
+    var wb = window.XLSX.utils.book_new();
+    add(wb, 'LAMA Tracker', sheet(rows, [6, 12, 12, 13, 26, 24, 13, 30, 18, 16, 34, 22, 10, 12, 14, 30], [{ s: { r: 0, c: 0 }, e: { r: 0, c: 13 } }]));
+    return wb;
+  };
+
+  /* ================= Version 5.3: styled workbooks (ExcelJS) ================= */
+
+  var NAVY = 'FF0B1F5C', LINE = 'FFD5DBE6', STRIPE = 'FFF3F5F9', TITLE = 'FF0B1F5C';
+  var TONES = {
+    'Positive': ['FF565700', 'FFF3F3DD'], 'Negative': ['FFC0262D', 'FFFDECEC'], '✓': ['FF565700', 'FFF3F3DD'], '✗': ['FFC0262D', 'FFFDECEC'],
+    'Not OK': ['FFC0262D', 'FFFDECEC'], 'LAMA': ['FFC23300', 'FFFFF0EA'], 'DAMA': ['FFC23300', 'FFFFF0EA'], 'Pending': ['FFC23300', 'FFFFF0EA']
+  };
+  var thin = { style: 'thin', color: { argb: LINE } };
+  var BORDER = { top: thin, left: thin, bottom: thin, right: thin };
+
+  /** Cells of a SheetJS sheet as rows of {v, z} (number formats kept). */
+  function readWs(ws) {
+    var XL = window.XLSX;
+    if (!ws['!ref']) return [];
+    var r = XL.utils.decode_range(ws['!ref']), out = [];
+    for (var R = 0; R <= r.e.r; R++) {
+      var row = [];
+      for (var C = 0; C <= r.e.c; C++) {
+        var cell = ws[XL.utils.encode_cell({ r: R, c: C })];
+        row.push(cell ? { v: cell.v === undefined ? '' : cell.v, z: cell.z } : { v: '' });
+      }
+      out.push(row);
+    }
+    return out;
+  }
+  function filled(row) { return row.filter(function (c) { return c.v !== '' && c.v !== null && c.v !== undefined; }).length; }
+
+  /** Where the title rows end and the heading row is. */
+  function shape(rows) {
+    var t = 0;
+    while (t < rows.length && t < 3 && filled(rows[t]) <= 1) t++;
+    var hdr = -1;
+    for (var i = t; i < Math.min(rows.length, t + 3); i++) if (filled(rows[i]) >= 2) { hdr = i; break; }
+    return { titles: t, header: hdr };
+  }
+
+  function styleSheet(ews, rows, meta, ws) {
+    var sh = shape(rows);
+    var width = rows.reduce(function (m, r) { return Math.max(m, r.length); }, 1);
+    var cols = ws['!cols'] || [];
+    ews.columns = Array.apply(null, Array(width)).map(function (_, i) { return { width: Math.max(4, Math.min(80, (cols[i] && cols[i].wch) || 12)) }; });
+    var merges = (ws['!merges'] || []).slice();
+    rows.forEach(function (r, R) {
+      var er = ews.getRow(R + 1);
+      r.forEach(function (c, C) {
+        if (c.v === '' || c.v === null || c.v === undefined) return;
+        var cell = er.getCell(C + 1);
+        cell.value = c.v;
+        if (c.z) cell.numFmt = c.z;
+        else if (typeof c.v === 'number' && Math.abs(c.v) >= 1000 && Math.round(c.v) === c.v) cell.numFmt = '#,##0';
+      });
+    });
+    // title band
+    for (var T = 0; T < sh.titles; T++) {
+      var tr = ews.getRow(T + 1);
+      if (!filled(rows[T])) continue;
+      if (width > 1 && !merges.some(function (m) { return m.s.r <= T && m.e.r >= T; })) merges.push({ s: { r: T, c: 0 }, e: { r: T, c: Math.min(width - 1, 11) } });
+      tr.height = T === 0 ? 26 : 20;
+      tr.eachCell(function (cell) { cell.font = { bold: true, size: T === 0 ? 14 : 11, color: { argb: TITLE } }; cell.alignment = { vertical: 'middle' }; });
+    }
+    merges.forEach(function (m) { try { ews.mergeCells(m.s.r + 1, m.s.c + 1, m.e.r + 1, m.e.c + 1); } catch (e) { /* overlapping: skip */ } });
+    if (sh.header < 0) return { header: -1, dataRows: 0 };
+    var H = sh.header + 1;
+    var hr = ews.getRow(H);
+    hr.height = 30;
+    for (var C = 1; C <= width; C++) {
+      var hc = hr.getCell(C);
+      hc.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NAVY } };
+      hc.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
+      hc.alignment = { wrapText: true, vertical: 'middle', horizontal: 'center' };
+      hc.border = BORDER;
+    }
+    var wide = ews.columns.map(function (c) { return c.width >= 28; });
+    var dataRows = 0;
+    for (var R = H + 1; R <= rows.length; R++) {
+      var src = rows[R - 1];
+      if (!filled(src)) continue;
+      dataRows++;
+      var er = ews.getRow(R);
+      for (var C2 = 1; C2 <= width; C2++) {
+        var cell = er.getCell(C2);
+        cell.border = BORDER;
+        cell.alignment = { vertical: 'top', wrapText: wide[C2 - 1], horizontal: typeof cell.value === 'number' ? 'right' : (String(cell.value).length <= 2 ? 'center' : 'left') };
+        if ((R - H) % 2 === 0) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: STRIPE } };
+        var tone = TONES[String(cell.value)];
+        if (tone) { cell.font = { bold: true, color: { argb: tone[0] } }; cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: tone[1] } }; }
+      }
+    }
+    ews.views = [{ state: 'frozen', ySplit: H, xSplit: meta.freezeCols || 0, showGridLines: false }];
+    var hdrCells = filled(rows[sh.header]);
+    var mergedBelow = merges.some(function (m) { return m.e.r >= sh.header; });
+    if (dataRows && hdrCells >= 3 && !mergedBelow) ews.autoFilter = { from: { row: H, column: 1 }, to: { row: H, column: width } };
+    ews.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+      margins: { left: 0.3, right: 0.3, top: 0.45, bottom: 0.45, header: 0.2, footer: 0.2 }, printTitlesRow: H + ':' + H };
+    ews.headerFooter = { oddFooter: '&L&8MAHS ICC · ' + meta.title + '&R&8Page &P of &N' };
+    return { header: sh.header, dataRows: dataRows, headings: rows[sh.header].map(function (c) { return String(c.v || ''); }), rows: rows };
+  }
+
+  /** Summary sheet: one line per sheet with its rows and Positive / Negative counts, linked to the sheet. */
+  function summarySheet53(ewb, info, meta) {
+    var ws = ewb.addWorksheet('Summary', { properties: { tabColor: { argb: 'FFFF4001' } } });
+    ws.columns = [{ width: 4 }, { width: 38 }, { width: 12 }, { width: 12 }, { width: 12 }, { width: 34 }];
+    ws.views = [{ showGridLines: false }];
+    ws.getCell('B2').value = meta.title;
+    ws.getCell('B2').font = { bold: true, size: 18, color: { argb: NAVY } };
+    ws.getCell('B3').value = [meta.branch, meta.period].filter(function (x) { return x; }).join(' · ');
+    ws.getCell('B3').font = { size: 11, color: { argb: 'FF4A5672' } };
+    ws.getCell('B4').value = 'Prepared ' + window.ICC.fmtDT(Date.now()) + (meta.by ? ' by ' + meta.by : '') + ' · MAHS ICC';
+    ws.getCell('B4').font = { size: 9, color: { argb: 'FF7B869C' } };
+    var tot = { rows: 0, pos: 0, neg: 0 };
+    var lines = info.map(function (x) {
+      var pos = 0, neg = 0, dep = {};
+      if (x.header >= 0) {
+        var pn = x.headings.map(function (hd, i) { return /positive|negative|type of feedback|sentiment/i.test(hd) ? i : -1; }).filter(function (i) { return i >= 0; })[0];
+        var dc = x.headings.map(function (hd, i) { return /^department$/i.test(hd.trim()) ? i : -1; }).filter(function (i) { return i >= 0; })[0];
+        x.rows.slice(x.header + 1).forEach(function (r) {
+          if (pn !== undefined && r[pn]) { if (r[pn].v === 'Positive') pos++; if (r[pn].v === 'Negative') neg++; }
+          if (dc !== undefined && r[dc] && r[dc].v && r[pn] && r[pn].v === 'Negative') dep[r[dc].v] = (dep[r[dc].v] || 0) + 1;
+        });
+      }
+      var top = Object.keys(dep).sort(function (a, b) { return dep[b] - dep[a]; }).slice(0, 2).map(function (k) { return k + ' (' + dep[k] + ')'; }).join(', ');
+      tot.rows += x.dataRows; tot.pos += pos; tot.neg += neg;
+      return [x.name, x.dataRows, pos || '', neg || '', top];
+    });
+    // KPI band
+    var k = [['Records', tot.rows], ['Positive', tot.pos], ['Negative', tot.neg], ['Positive %', tot.pos + tot.neg ? Math.round(tot.pos / (tot.pos + tot.neg) * 100) + '%' : '—']];
+    k.forEach(function (x, i) {
+      var c1 = ws.getRow(6).getCell(2 + i), c2 = ws.getRow(7).getCell(2 + i);
+      c1.value = x[1]; c2.value = x[0];
+      c1.font = { bold: true, size: 16, color: { argb: i === 2 && x[1] ? 'FFC0262D' : NAVY } };
+      c2.font = { size: 9, color: { argb: 'FF4A5672' } };
+      [c1, c2].forEach(function (c) { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEEF1F8' } }; c.alignment = { horizontal: 'center' }; });
+    });
+    ws.getRow(6).height = 26;
+    var head = ['Sheet', 'Rows', 'Positive', 'Negative', 'Most negatives (department)'];
+    var hr = ws.getRow(9);
+    head.forEach(function (t, i) {
+      var c = hr.getCell(2 + i); c.value = t;
+      c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NAVY } }; c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.border = BORDER;
+      c.alignment = { vertical: 'middle', horizontal: i ? 'center' : 'left' };
+    });
+    hr.height = 22;
+    lines.forEach(function (l, i) {
+      var r = ws.getRow(10 + i);
+      l.forEach(function (v, j) {
+        var c = r.getCell(2 + j);
+        c.value = j === 0 ? { text: v, hyperlink: "#'" + String(v).replace(/'/g, "''") + "'!A1" } : v;
+        c.border = BORDER;
+        if (j === 0) c.font = { color: { argb: 'FF0067B0' }, underline: true };
+        if (j === 3 && v) c.font = { bold: true, color: { argb: 'FFC0262D' } };
+        if (j === 2 && v) c.font = { color: { argb: 'FF565700' } };
+        if (j > 0 && j < 4) c.alignment = { horizontal: 'center' };
+        if (i % 2) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: STRIPE } };
+      });
+    });
+    ws.pageSetup = { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+    return ws;
+  }
+
+  function b64ToBuf(b64) {
+    var bin = atob(b64), a = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+    return a;
+  }
+
+  function downloadBlob(buf, fileName) {
+    var blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url; a.download = fileName;
+    document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 1500);
+  }
+
+  /**
+   * Save a workbook built with the sheet builders above as a styled Excel file: title band, navy headings,
+   * borders, stripes, frozen heading row, filter buttons, colours with meaning, print setup, and a Summary
+   * sheet first. opts: {title, period, summary (default true), images: {sheet: [{row, col, b64}]}, freezeCols}.
+   * If the styling library cannot load, the plain file is saved instead.
+   */
+  X.save = function (wb, fileName, opts) {
+    opts = opts || {};
+    var S0 = window.ICC.State;
+    var meta = { title: opts.title || fileName.replace(/\.xlsx$/, ''), period: opts.period || '', freezeCols: opts.freezeCols || 0,
+      branch: S0.boot && S0.boot.branch ? S0.boot.branch.name : '', by: S0.profile ? S0.profile.user.display_name : '' };
+    return window.ICC.loadLib('exceljs').then(function (ExcelJS) {
+      var ewb = new ExcelJS.Workbook();
+      ewb.creator = 'MAHS ICC'; ewb.created = new Date();
+      var hasSummary = wb.SheetNames[0] && /^summary$/i.test(wb.SheetNames[0].trim());
+      var sheets = wb.SheetNames.map(function (name) {
+        var ws = wb.Sheets[name], rows = readWs(ws), sh = shape(rows);
+        var dataRows = sh.header < 0 ? 0 : rows.slice(sh.header + 1).filter(function (r) { return filled(r); }).length;
+        return { name: name.slice(0, 31), src: name, ws: ws, rows: rows, header: sh.header, dataRows: dataRows,
+          headings: sh.header < 0 ? [] : rows[sh.header].map(function (c) { return String(c.v || ''); }) };
+      });
+      if (opts.summary !== false && !hasSummary) summarySheet53(ewb, sheets, meta);    // first sheet
+      sheets.forEach(function (x) {
+        var ews = ewb.addWorksheet(x.name, { properties: { tabColor: { argb: NAVY } } });
+        styleSheet(ews, x.rows, meta, x.ws);
+        (opts.images && opts.images[x.src] || []).forEach(function (im) {
+          try {
+            var id = ewb.addImage({ buffer: b64ToBuf(im.b64), extension: 'png' });
+            ews.addImage(id, { tl: { col: im.col + 0.1, row: im.row + 0.1 }, ext: { width: im.w || 120, height: im.h || 40 }, editAs: 'oneCell' });
+            ews.getRow(im.row + 1).height = Math.max(ews.getRow(im.row + 1).height || 0, 34);
+          } catch (e) { /* a broken picture is skipped */ }
+        });
+      });
+      return ewb.xlsx.writeBuffer().then(function (buf) { downloadBlob(buf, fileName); return { styled: true }; });
+    }).catch(function (e) {
+      if (!window.XLSX) throw e;
+      window.XLSX.writeFile(wb, fileName);
+      window.ICC.toast('Saved without colours: ' + window.ICC.errText(e), true);
+      return { styled: false };
+    });
+  };
+
+  /** Fetch signature pictures in small batches: {id: base64}. */
+  function fetchSigs(ids, onProgress) {
+    var out = {}, list = ids.slice(), done = 0;
+    function next() {
+      if (!list.length) return Promise.resolve(out);
+      var part = list.splice(0, 50);
+      return window.ICC.Api.call('roundSigs', { ids: part }).then(function (d) {
+        Object.keys(d.sigs).forEach(function (k) { out[k] = d.sigs[k]; });
+        done += part.length;
+        if (onProgress) onProgress(done, ids.length);
+        return next();
+      });
+    }
+    return next();
+  }
+  X.fetchSigs = fetchSigs;
+
+  /** Signature pictures for the Active Feedback sheet (row = position in the sheet). */
+  X.activeFeedbackImages = function (d, sigs) {
+    var c = prep(d), out = [];
+    c.by('active_feedback').forEach(function (r, i) {
+      var b = r.data && r.data.sig && sigs[r.data.sig];
+      if (b) out.push({ row: 2 + i, col: 23, b64: b, w: 105, h: 35 });
+    });
+    return out;
+  };
+
+  /** Floor round Excel with the signature pictures (one floor or all, one day or a range). */
+  X.roundWorkbook = function (d, floor) {
+    var XL = window.XLSX;
+    var svc = d.config.services;
+    var head = ['S.No.', 'Date', 'Floor', 'Bed', 'Patient Name', 'IP No', 'UMR No', 'Unit', 'Consultant'].concat(svc.map(function (x) { return x.l; }))
+      .concat(['Bill explained', 'Remarks', 'Positive/Negative', 'Department', 'Relative', 'Relation', 'Signature', 'Resolved', 'Resolved remarks', 'Taken by', 'Time']);
+    var title = 'Daily Patient Feedback (floor round)' + (floor ? ' · ' + floor : '') + ' · ' + (d.from === d.to ? dmy(d.from) : dmy(d.from) + ' to ' + dmy(d.to));
+    var rows = [[title], head], images = [], sigCol = head.indexOf('Signature');
+    d.rows.forEach(function (r, i) {
+      var x = r.data || {}, s = x.snap || {}, skip = r.k === 'round_skip';
+      rows.push([i + 1, dmy(r.d), r.floor, s.bed || '', r.name, r.admn, r.umr || s.umr_no || '', s.unit || '', s.consultant || '']
+        .concat(svc.map(function (v) { return skip ? '' : okMark((x.services || {})[v.k]); }))
+        .concat([skip ? '' : x.bill, skip ? (x.reason || 'No one in room') : (x.remarks || (x.bad && x.bad.length ? '' : 'All OK')), r.st || '', r.dep || '',
+          x.signer || '', x.relation || '', '', x.resolved || '', x.resolved_remark || '', r.u, msTime(r.ts).slice(11)]));
+      if (x.sig && d.sigs[x.sig]) images.push({ row: rows.length - 1, col: sigCol, b64: d.sigs[x.sig], w: 105, h: 35 });
+    });
+    var wb = XL.utils.book_new();
+    add(wb, 'Floor round', sheet(rows, [6, 11, 12, 8, 24, 13, 13, 10, 22].concat(svc.map(function () { return 10; })).concat([9, 40, 12, 22, 20, 11, 16, 9, 28, 18, 8])));
+    var name = 'Floor round ' + (floor || 'all floors') + ' ' + (d.from === d.to ? dmy(d.from) : dmy(d.from) + ' to ' + dmy(d.to)) + '.xlsx';
+    return X.save(wb, name, { title: 'Daily Patient Feedback', period: d.from === d.to ? dmy(d.from) : dmy(d.from) + ' to ' + dmy(d.to), images: { 'Floor round': images }, freezeCols: 5 });
+  };
+
+  /** All feedback list (with the filters used) as Excel. */
+  X.feedbackWorkbook = function (list, meta) {
+    var XL = window.XLSX;
+    var head = ['S.No.', 'Date', 'Type', 'Patient Name', 'IP No', 'UMR No', 'Bed', 'Floor', 'Unit', 'Feedback', 'Positive/Negative', 'Department', 'Resolved',
+      'Resolved remarks', 'Complaint', 'Taken by'];
+    var rows = [['All feedback · ' + dmy(meta.from) + ' to ' + dmy(meta.to)], head];
+    list.forEach(function (r, i) {
+      var d = r.data || {};
+      var text = r.k === 'tablet' ? 'Score ' + d.score + (d.feedback ? ' · ' + d.feedback : '') : r.k === 'google_review' ? (d.review || '') : (d.feedback || d.outcome || '');
+      rows.push([i + 1, dmy(r.d), meta.typeLabel[r._type] || r.k, r.name || d.reviewer || '', r.admn || '', r.umr || '', r._bed || '', r._floor || '', r._unit || '',
+        text, r.st || '', r.dep || '', d.resolved || '', d.resolved_remark || '', d.cmp ? d.cmp + ' (' + (d.cs || 'open') + ')' : '', r.u || '']);
+    });
+    var wb = XL.utils.book_new();
+    add(wb, 'Feedback', sheet(rows, [6, 11, 15, 24, 13, 13, 8, 12, 11, 60, 12, 22, 9, 30, 18, 18]));
+    return X.save(wb, 'Feedback ' + dmy(meta.from) + ' to ' + dmy(meta.to) + '.xlsx', { title: 'All feedback', period: dmy(meta.from) + ' to ' + dmy(meta.to), freezeCols: 4 });
   };
 })();
