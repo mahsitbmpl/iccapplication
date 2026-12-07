@@ -51,7 +51,9 @@
         if (un) chips.appendChild(h('span', { class: 'unitchip un' }, 'Unassigned ' + p2(un)));
       }
       var m = String(gr.name).match(/^(\d+)/);
-      floors.appendChild(h('li', null,
+      floors.appendChild(h('li', { class: 'tap', tabindex: 0, role: 'button', 'aria-label': 'Open ' + gr.name + ' patients',
+        onclick: function () { I.go('patients/floor/' + encodeURIComponent(gr.name)); },
+        onkeydown: function (e) { if (e.key === 'Enter') I.go('patients/floor/' + encodeURIComponent(gr.name)); } },
         h('span', { class: 'plate' }, h('b', null, m ? m[1] : gr.name.slice(0, 3)), h('span', null, m ? 'floor' : '')),
         h('div', { class: 'floor-main' }, h('div', { class: 'stay' }, p2(stay.length), h('small', null, 'in-house · ' + gr.name)), chips),
         h('div', { class: 'floor-move' },
@@ -66,12 +68,10 @@
     ['admission', 'bed_occupancy', 'transfer', 'discharge'].forEach(function (ft) {
       var b = up[ft];
       if (!b) return;
+      var lastU = b.last || b.Evening || b.Morning, n = b.count || (b.Morning ? 1 : 0) + (b.Evening ? 1 : 0);
       cl.appendChild(h('li', null, h('span', { class: 'fname' }, b.label),
-        ['Morning', 'Evening'].map(function (slot) {
-          var s = b[slot];
-          return h('span', { class: 'slotpill ' + (s ? 'done' : 'missing'), title: s ? s.by + ' · ' + s.rows + ' rows' : 'Not uploaded yet' },
-            I.icon(s ? 'check' : 'circle', 13), slot + (s ? ' ' + s.at.slice(11) : ''));
-        })));
+        h('span', { class: 'slotpill ' + (lastU ? 'done' : 'missing'), title: lastU ? lastU.by + ' · ' + lastU.rows + ' rows' : 'Not uploaded yet' },
+          I.icon(lastU ? 'check' : 'circle', 13), lastU ? 'Last ' + I.t12(lastU.at) + (n > 1 ? ' · ' + n + ' today' : '') : 'Not uploaded today')));
     });
     var right = h('div', null, h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h2', null, 'HIS uploads today'),
       I.can('upload') ? h('a', { href: '#/upload', class: 'small' }, 'Upload files') : null), cl));
@@ -113,7 +113,7 @@
       var up = (S.boot.uploads && S.boot.uploads.boxes) || {}, miss = [];
       ['admission', 'bed_occupancy', 'transfer', 'discharge'].forEach(function (ft) {
         var b = up[ft];
-        if (b && !b.Morning) miss.push(b.label);
+        if (b && !b.Morning && !b.last) miss.push(b.label);
       });
       if (I.can('upload') && miss.length) box.appendChild(item('upload', miss.length + ' file' + (miss.length > 1 ? 's' : ''), 'HIS upload due', miss.join(', '), 'upload', 'warn'));
       (d ? d.round : []).forEach(function (f) {
@@ -127,7 +127,7 @@
       if (!box.children.length) box.appendChild(h('p', { class: 'muted small' }, d ? 'Nothing pending right now.' : 'Loading…'));
     }
     draw(null);
-    I.swr('todo', {}, function (d) { draw(d); }).catch(function () { if (!box.children.length || /Loading/.test(box.textContent)) draw({ round: [] }); });
+    I.swr('todo', {}, function (d) { draw(d); window.App.setBadges(d); }).catch(function () { if (!box.children.length || /Loading/.test(box.textContent)) draw({ round: [] }); });
     return card;
   };
 
@@ -185,6 +185,10 @@
 
   Views.patients = function (main, arg) {
     var q = sessionStorage.getItem('icc.q') || '';
+    // 5.4: floor (report group) and unit filter; patients/floor/<name> opens a floor as tiles.
+    var floorSel = sessionStorage.getItem('icc.pfloor') || '', unitSel = '';
+    if (/^floor\//.test(arg || '')) { floorSel = arg.slice(6); arg = 'inhouse'; q = ''; sessionStorage.removeItem('icc.q'); }
+    if (floorSel && !(S.boot.settings.report_groups || []).some(function (g) { return g.name === floorSel; })) floorSel = '';
     var quick = arg || (q ? '' : 'inhouse');
     var pageSize = 50, shown = pageSize, deptFilter = '';
     var input = h('input', { type: 'search', placeholder: 'Search by bed, name, IP no, UMR no or mobile', value: q, 'aria-label': 'Search patients' });
@@ -194,7 +198,36 @@
     main.appendChild(h('div', { class: 'pagehead' }, h('div', null, h('h1', null, 'Patients'),
       h('div', { class: 'sub' }, I.indexObjects().filter(function (o) { return o.status === 'IN'; }).length + ' in-house now')),
       I.can('edit_patient') || I.can('active_feedback') ? h('button', { class: 'btn', onclick: function () { Views._tempPatient(); } }, I.icon('plus', 16), 'Patient not in HIS yet') : null));
-    main.appendChild(h('div', { class: 'card' }, h('div', { class: 'searchbox' }, I.icon('search'), input), chips, listBox, olderBox));
+    var floorBar = h('div', { class: 'chips floorchips', role: 'group', 'aria-label': 'Floor' });
+    var unitBar = h('div', { class: 'chips', role: 'group', 'aria-label': 'Unit' });
+    var recentBox = h('div');
+    main.appendChild(h('div', { class: 'card' }, h('div', { class: 'searchbox' }, I.icon('search'), input), floorBar, unitBar, chips, recentBox, listBox, olderBox));
+    function renderFloors() {
+      I.clear(floorBar); I.clear(unitBar);
+      var inH = I.indexObjects().filter(function (o) { return o.status === 'IN'; });
+      [{ name: '' }].concat(S.boot.settings.report_groups || []).forEach(function (g) {
+        var n = g.name ? inH.filter(function (o) { return o.group === g.name; }).length : inH.length;
+        floorBar.appendChild(h('button', { class: 'chip' + (g.name === floorSel ? ' on' : ''), 'aria-pressed': g.name === floorSel ? 'true' : 'false', onclick: function () {
+          floorSel = g.name; unitSel = ''; sessionStorage.setItem('icc.pfloor', floorSel); shown = pageSize; render();
+        } }, (g.name || 'All floors') + ' ', h('span', { class: 'cnt' }, String(n))));
+      });
+      var gr = (S.boot.settings.report_groups || []).filter(function (g) { return g.name === floorSel; })[0];
+      if (gr && gr.units && gr.units.length) {
+        [''].concat(gr.units).concat(['Unassigned']).forEach(function (u) {
+          unitBar.appendChild(h('button', { class: 'chip small' + (u === unitSel ? ' on' : ''), onclick: function () { unitSel = u; render(); } }, u || 'All units'));
+        });
+      }
+    }
+    function floorFilter(list) {
+      if (!floorSel) return list;
+      var gr = (S.boot.settings.report_groups || []).filter(function (g) { return g.name === floorSel; })[0] || { units: [] };
+      return list.filter(function (o) {
+        if (o.group !== floorSel) return false;
+        if (!unitSel) return true;
+        if (unitSel === 'Unassigned') return !o.unit || (gr.units || []).indexOf(o.unit) < 0;
+        return o.unit === unitSel;
+      });
+    }
     function renderChips() {
       I.clear(chips);
       QUICK.forEach(function (c) {
@@ -220,10 +253,13 @@
       return all.filter(f).sort(function (a, b) { return String(a.bed).localeCompare(String(b.bed), undefined, { numeric: true }); });
     }
     function render() {
+      renderFloors();
       renderChips();
-      I.clear(listBox); I.clear(olderBox);
+      I.clear(listBox); I.clear(olderBox); I.clear(recentBox);
       var qv = input.value.trim();
-      var list = qv ? I.searchIndex(qv) : quickList();
+      var list = floorFilter(qv ? I.searchIndex(qv) : quickList());
+      if (!qv && !floorSel) recentBox.appendChild(Views._recentBar());
+      if (!qv && floorSel && quick === 'inhouse') { floorTiles(list); return; }
       if (!qv && quick === 'repeat') {
         var depts = {};
         I.indexObjects().forEach(function (o) { if (o.flags.indexOf('R') >= 0 && o.department) depts[o.department] = 1; });
@@ -238,6 +274,32 @@
       if (list.length > shown) listBox.appendChild(h('button', { class: 'btn small', onclick: function () { shown += pageSize; render(); } }, 'Show more'));
       if (qv.length >= 3) {
         olderBox.appendChild(h('button', { class: 'btn small', style: 'margin-top:10px', onclick: function () { searchOlder(qv); } }, 'Include older records (History)'));
+      }
+    }
+    /** A floor as tiles, bed by bed (like the floor round); tap a tile for the patient card. */
+    function floorTiles(list) {
+      listBox.appendChild(h('div', { class: 'muted small' }, list.length + ' in-house on ' + floorSel + (unitSel ? ' · ' + unitSel : '')));
+      var grid = h('div', { class: 'rgrid ptgrid' });
+      var roundDone = {};
+      function draw() {
+        I.clear(grid);
+        list.forEach(function (o) {
+          var flags = [o.payment_cat, o.flags.indexOf('V') >= 0 ? 'VIP' : '', o.flags.indexOf('M') >= 0 ? 'Waiting for HIS' : ''].filter(String).join(' · ');
+          var rd = roundDone[o.admn_no];
+          grid.appendChild(h('button', { class: 'rtile' + (rd ? (rd === 'Negative' ? ' neg' : ' done') : ''), onclick: function () { I.go('patient/' + encodeURIComponent(o.admn_no)); } },
+            h('span', { class: 'rt-bed' }, o.bed || '—'), h('span', { class: 'rt-name' }, o.name),
+            h('span', { class: 'rt-meta' }, (o.unit || 'No unit') + (flags ? ' · ' + flags : '')),
+            rd ? h('span', { class: 'rt-st' }, I.icon(rd === 'Negative' ? 'alert' : 'check', 14), 'Round ' + (rd === 'skip' ? 'not in room' : 'done')) : null));
+        });
+      }
+      draw();
+      listBox.appendChild(grid);
+      if (I.can('active_feedback')) {
+        I.swr('roundList', { floor: floorSel, day: I.todayKey() }, function (d) {
+          roundDone = {};
+          d.patients.forEach(function (x) { if (x.status) roundDone[x.admn] = x.status === 'skipped' ? 'skip' : (x.rec && x.rec.st) || 'Positive'; });
+          if (document.body.contains(grid)) draw();
+        }).catch(function () { /* the tiles still work */ });
       }
     }
     function searchOlder(qv) {
@@ -257,7 +319,27 @@
       timer = setTimeout(function () { sessionStorage.setItem('icc.q', input.value); shown = pageSize; render(); }, 120);
     });
     render();
-    if (!arg) input.focus();
+    if (!arg && !floorSel && !window.matchMedia('(pointer: coarse)').matches) input.focus();
+  };
+
+  /* 5.4: recently opened patients (IP numbers only, on this device). */
+  Views._remember = function (admn) {
+    var key = 'recent.' + (S.profile ? S.profile.user.user_id : '');
+    var l = I.Store.get(key, []).filter(function (x) { return x !== admn; });
+    l.unshift(admn);
+    I.Store.set(key, l.slice(0, 10));
+  };
+  Views._recentBar = function () {
+    var l = I.Store.get('recent.' + (S.profile ? S.profile.user.user_id : ''), []);
+    var byA = {};
+    I.indexObjects().forEach(function (o) { byA[o.admn_no] = o; });
+    var items = l.map(function (a) { return byA[a]; }).filter(Boolean);
+    if (!items.length) return h('span');
+    var bar = h('div', { class: 'recent' }, h('span', { class: 'small muted' }, 'Recent:'));
+    items.forEach(function (o) {
+      bar.appendChild(h('a', { class: 'chip small', href: '#/patient/' + encodeURIComponent(o.admn_no) }, (o.bed ? o.bed + ' · ' : '') + String(o.name).split(' ')[0]));
+    });
+    return bar;
   };
 
   function patientRow(o) {
@@ -281,7 +363,23 @@
 
   Views.patient = function (main, admn, noFetch) {
     var box = h('div');
-    main.appendChild(h('a', { class: 'backlink', href: '#/patients' }, I.icon('back', 16), 'Patients'));
+    Views._remember(admn);
+    // 5.4: walk the floor bed by bed without going back.
+    var me = I.indexObjects().filter(function (x) { return x.admn_no === admn; })[0];
+    var top = h('div', { class: 'cardnav' });
+    var floorName = me && me.status === 'IN' ? me.group : '';
+    top.appendChild(h('a', { class: 'backlink', href: floorName ? '#/patients/floor/' + encodeURIComponent(floorName) : '#/patients' }, I.icon('back', 16), floorName || 'Patients'));
+    if (floorName) {
+      var sib = I.indexObjects().filter(function (o) { return o.status === 'IN' && o.group === floorName; })
+        .sort(function (a, b) { return String(a.bed).localeCompare(String(b.bed), undefined, { numeric: true }); });
+      var i = sib.map(function (o) { return o.admn_no; }).indexOf(admn);
+      var prev = sib[i - 1], next = sib[i + 1];
+      top.appendChild(h('span', { class: 'bednav' },
+        prev ? h('a', { class: 'btn small', href: '#/patient/' + encodeURIComponent(prev.admn_no), 'aria-label': 'Previous bed ' + prev.bed }, '◀ ' + prev.bed) : null,
+        h('span', { class: 'small muted' }, (i + 1) + ' of ' + sib.length),
+        next ? h('a', { class: 'btn small', href: '#/patient/' + encodeURIComponent(next.admn_no), 'aria-label': 'Next bed ' + next.bed }, next.bed + ' ▶') : null));
+    }
+    main.appendChild(top);
     main.appendChild(box);
     var cached = S.patients[admn];
     if (cached) renderCard(box, cached);
@@ -455,7 +553,7 @@
     var fileInput = h('input', { type: 'file', accept: '.xlsx,.xls,.csv', multiple: true, class: 'hidden', onchange: function () { readFiles(fileInput.files); fileInput.value = ''; } });
     var drop = h('div', { class: 'drop', onclick: function () { if (!busy) fileInput.click(); } },
       I.icon('upload', 28), h('b', null, 'Choose HIS files, or drop them here'),
-      h('div', { class: 'small muted' }, 'Bed Occupancy, Admission List, Discharge Report, Bed Transfer — any order, one or several at once. Each file is recognised by its column headings.'));
+      h('div', { class: 'small muted' }, 'Bed Occupancy, Admission List, Discharge Report, Bed Transfer — any order, one or several at once. Each file is recognised by its column headings. The IP Expenditure report goes to the Estimate sheet (Net Bill and Deposit).'));
     ['dragover', 'dragenter'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
     ['dragleave', 'drop'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
     drop.addEventListener('drop', function (e) { if (!busy) readFiles(e.dataTransfer.files); });
@@ -463,7 +561,7 @@
     var uploadAll = h('button', { class: 'btn primary', disabled: true, onclick: function () { run(ORDER.filter(function (ft) { return detected[ft]; })); } }, 'Upload all detected files');
     var clearBtn = h('button', { class: 'btn', disabled: true, onclick: function () { detected = {}; renderBoxes(); } }, 'Clear');
     var undoBox = h('div');
-    main.appendChild(h('div', { class: 'pagehead' }, h('div', null, h('h1', null, 'Upload HIS files'), h('div', { class: 'sub' }, 'Upload twice a day: morning and evening.'))));
+    main.appendChild(h('div', { class: 'pagehead' }, h('div', null, h('h1', null, 'Upload HIS files'), h('div', { class: 'sub' }, 'Upload whenever you need: any time, as often as you like. A file sent twice does no harm.'))));
     main.appendChild(h('div', { class: 'card' }, drop, fileInput, boxesWrap, h('div', { class: 'row', style: 'margin-top:12px' }, uploadAll, clearBtn)));
     main.appendChild(results);
     main.appendChild(undoBox);
@@ -478,10 +576,12 @@
         var d = detected[ft];
         boxesWrap.appendChild(h('div', { class: 'box' + (d ? ' ready' : '') },
           h('h4', null, S.boot.fileTypes[ft]),
-          ['Morning', 'Evening'].map(function (slot) {
-            var x = st[slot];
-            return h('div', { class: 'slot' + (x ? ' done' : ' missing') }, I.icon(x ? 'check' : 'circle', 14), slot + ': ' + (x ? x.at.slice(11) + ', ' + x.by + ', ' + x.rows + ' rows' : 'not uploaded'));
-          }),
+          (function () {
+            var x = st.last || st.Evening || st.Morning, n = st.count || (st.Morning ? 1 : 0) + (st.Evening ? 1 : 0);
+            return [h('div', { class: 'slot' + (x ? ' done' : ' missing') }, I.icon(x ? 'check' : 'circle', 14),
+              x ? 'Last: ' + I.t12(x.at) + ', ' + x.by + ', ' + x.rows + ' rows' : 'Not uploaded today'),
+              n > 1 ? h('div', { class: 'slot small muted' }, n + ' uploads today') : null];
+          })(),
           d ? h('div', { class: 'file' }, h('div', { class: 'fname', title: d.fileName }, d.fileName),
             h('div', { class: 'small' }, d.rows.length + ' rows' + (d.meta.dateTo ? ' · dated ' + I.fmtD(d.meta.dateTo) : '')),
             d.meta.missingFields.length ? h('div', { class: 'small warn-text' }, 'Columns not found: ' + d.meta.missingFields.join(', ')) : null) : null,
@@ -494,11 +594,22 @@
     }
 
     function readFiles(files) {
-      if (typeof XLSX === 'undefined') return I.toast('Excel reader not loaded yet. Check the connection and reload.', true);
-      Array.prototype.forEach.call(files, function (file) {
+      var list = Array.prototype.slice.call(files);
+      I.loadLib('xlsx').then(function (XLSX) { list.forEach(function (f) { readOne(XLSX, f); }); })
+        .catch(function (e) { I.toast(I.errText(e), true); });
+    }
+    function readOne(XLSX, file) {
         var reader = new FileReader();
         reader.onload = function () {
           try {
+            // 5.4: the IP Expenditure report goes to the Estimate sheet (Net Bill and Deposit).
+            var exp = window.HisParse.parseExpenditure(XLSX, new Uint8Array(reader.result));
+            if (exp) {
+              var mb = h('div');
+              results.insertBefore(mb, results.firstChild);
+              Views._uploadExpenditure(file, mb, Promise.resolve(exp));
+              return;
+            }
             var sheets = window.HisParse.parseHis(XLSX, new Uint8Array(reader.result), S.boot.settings.his_mapping, S.boot.dateFields);
             if (!sheets.length) { results.insertBefore(h('div', { class: 'msg err' }, file.name + ': not recognised as a HIS file (column headings not found). Check Settings > Column mapping.'), results.firstChild); return; }
             sheets.forEach(function (sh) { sh.fileName = file.name; detected[sh.fileType] = sh; });
@@ -508,7 +619,6 @@
           }
         };
         reader.readAsArrayBuffer(file);
-      });
     }
 
     /** Upload the chosen file types in ONE call. */
@@ -644,6 +754,15 @@
       });
       main.appendChild(h('div', { class: 'card morecard' }, h('h2', null, I.icon(sec.ico, 18), ' ', sec.label), ul));
     });
+    // 5.4: text size for this device
+    var big = I.Store.get('textsize', '') === 'large';
+    var seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Text size' });
+    [['', 'Normal'], ['large', 'Large']].forEach(function (x) {
+      seg.appendChild(h('button', { class: (x[0] === 'large') === big ? 'on' : '', onclick: function () {
+        I.Store.set('textsize', x[0]); window.App.applyTextSize(); I.go('more'); window.App.render();
+      } }, x[1]));
+    });
+    main.appendChild(h('div', { class: 'card row between' }, h('b', null, 'Text size on this device'), seg));
     var ul = h('ul', { class: 'list card' });
     if (I.can('upload')) ul.appendChild(h('li', { onclick: function () { I.go('upload'); } }, 'Upload HIS files'));
     ul.appendChild(h('li', { onclick: function () { window.App.showChangePassword(false); } }, 'Change my password'));

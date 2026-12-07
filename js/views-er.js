@@ -26,11 +26,8 @@
   var TRIAGE_CLS = { Red: 'bad', Yellow: 'warn', Green: 'ok', Blue: 'grey', 'Brought dead': 'bad' };
   var lastLists = null;
 
-  function xlsxReady() {
-    if (window.XLSX) return true;
-    I.toast('The Excel library did not load. Check the internet connection and reload.', true);
-    return false;
-  }
+  /** 5.4: the Excel library loads only when a file is read or made. */
+  function withXlsx() { return I.loadLib('xlsx'); }
   function tabsBar(cur) {
     var t = h('div', { class: 'tabs scroll' });
     [['reg', 'Register'], ['calls', 'Follow-up calls'], ['night', 'Night report'], ['lama', 'LAMA / DAMA'], ['sum', 'Summary']].forEach(function (x) {
@@ -54,9 +51,34 @@
     var day = /^\d{4}-\d{2}-\d{2}$/.test(d0 || '') ? d0 : today();
     var dayIn = h('input', { type: 'date', value: day, max: today(), 'aria-label': 'ER date' });
     var addBtn = h('button', { class: 'btn primary' }, '+ ER patient');
-    main.appendChild(h('div', { class: 'toolbar' }, addBtn, h('span', { class: 'spacer' }), h('label', { class: 'f inline' }, h('span', null, 'Date'), dayIn)));
+    var sq = h('input', { type: 'search', placeholder: 'Search ER patients: name, mobile, MR No, IP No', 'aria-label': 'Search ER patients' });
+    main.appendChild(h('div', { class: 'toolbar' }, addBtn, h('div', { class: 'searchbox grow' }, I.icon('search', 16), sq),
+      h('label', { class: 'f inline' }, h('span', null, 'Date'), dayIn)));
+    var found = h('div');
+    main.appendChild(found);
     var box = h('div');
     main.appendChild(box);
+    // 5.4: search the register (last 120 days)
+    var st = null;
+    sq.addEventListener('input', function () {
+      clearTimeout(st);
+      var qv = sq.value.trim();
+      if (qv.length < 2) { I.clear(found); box.style.display = ''; return; }
+      st = setTimeout(function () {
+        I.clear(found).appendChild(h('div', { class: 'muted' }, h('span', { class: 'spin' }), ' Searching…'));
+        I.Api.call('erSearch', { q: qv }).then(function (d) {
+          if (sq.value.trim() !== qv) return;
+          I.clear(found);
+          box.style.display = 'none';
+          var c = h('div', { class: 'card' }, h('h2', null, d.visits.length + (d.more ? '+' : '') + ' ER visit(s) found'));
+          var ul = h('ul', { class: 'list erlist' });
+          d.visits.forEach(function (v) { ul.appendChild(row(v, true)); });
+          if (!d.visits.length) c.appendChild(h('p', { class: 'muted' }, 'No ER visit matches. Press + ER patient to add one.'));
+          c.appendChild(ul);
+          found.appendChild(c);
+        }).catch(function (e) { fail(found, e); });
+      }, 300);
+    });
     var data = null, pending = [];
     loading(box);
 
@@ -78,6 +100,24 @@
         data.open.forEach(function (v) { ul0.appendChild(row(v, true)); });
         oc.appendChild(ul0);
         box.appendChild(oc);
+      }
+      // 5.4: today's admissions not linked to an ER visit: tap the ones that came through ER.
+      var adm = data.hisAdmissions || [];
+      if (adm.length) {
+        var ac = h('details', { class: 'card admcard' }, h('summary', null, h('b', null, 'Admissions of ' + dmy(day) + ' (' + adm.length + ')'),
+          h('span', { class: 'small muted' }, ' · tap "Came through ER" for patients who came via Emergency')));
+        var ul1 = h('ul', { class: 'list erlist' });
+        adm.forEach(function (a) {
+          ul1.appendChild(h('li', null, h('div', { class: 'pt-row' }, h('span', { class: 'bed ertime' }, t12(a.ts)),
+            h('div', null, h('div', { class: 'nm' }, a.name), h('div', { class: 'small muted' }, [a.admn_no, a.bed ? 'bed ' + a.bed : '', a.ward, a.consultant].filter(String).join(' · '))),
+            h('button', { class: 'btn small', onclick: function (e) {
+              e.stopPropagation();
+              erDialog(null, data.lists, adm, saved, day, { prefill: { name: a.name, age: a.age, sex: a.sex, mobile: a.mobile, mr_no: a.umr_no, admn_no: a.admn_no,
+                consultant: a.consultant, bed: a.bed, outcome: a.icu ? 'Admitted - ICU' : 'Admitted - Ward', in_ts: a.ts, out_ts: a.ts }, fromAdmission: true });
+            } }, 'Came through ER'))));
+        });
+        ac.appendChild(ul1);
+        box.appendChild(ac);
       }
       var c = h('div', { class: 'card' });
       if (!vs.length && !pending.length) c.appendChild(h('p', { class: 'muted' }, 'No ER patients on this day yet. Press + ER patient to add one.'));
@@ -138,7 +178,10 @@
     }
     function seg(k, label, list) {
       var wrap = h('div', { class: 'seg' }), cur = v[k] || '';
-      f[k] = { get value() { return cur; } };
+      f[k] = { get value() { return cur; }, set value(x) {
+        cur = x || '';
+        Array.prototype.forEach.call(wrap.children, function (b) { b.classList.toggle('on', b.textContent === cur); });
+      } };
       list.forEach(function (o) {
         var b = h('button', { type: 'button', class: o === cur ? 'on' : '' }, o);
         b.addEventListener('click', function () {
@@ -150,14 +193,65 @@
       });
       return h('div', { class: 'f' }, h('span', null, label), wrap);
     }
-    function when(k, label, def) {
+    function when(k, label, def, chips) {
       var ms = v[k] || def || '';
       var d = h('input', { type: 'date', value: ms ? istDay(ms) : (day || today()), max: today(), 'aria-label': label + ' date' });
       var t = h('input', { type: 'time', value: ms ? istHM(ms) : '', 'aria-label': label + ' time' });
-      f[k] = { get value() { return fromParts(d.value, t.value); } };
-      return h('div', { class: 'f' }, h('span', null, label), h('div', { class: 'dt' }, d, t));
+      f[k] = { get value() { return fromParts(d.value, t.value); }, set value(x) { d.value = x ? istDay(x) : d.value; t.value = x ? istHM(x) : ''; } };
+      var quick = null;
+      if (chips) {
+        // 5.4: entered later in the day? one tap sets the time back from now.
+        quick = h('div', { class: 'chips small timechips' });
+        [['Now', 0], ['−15 min', 15], ['−30 min', 30], ['−1 h', 60], ['−2 h', 120], ['−3 h', 180]].forEach(function (x) {
+          quick.appendChild(h('button', { type: 'button', class: 'chip small', onclick: function () { f[k].value = Date.now() - x[1] * 60000; } }, x[0]));
+        });
+      }
+      return h('div', { class: 'f' }, h('span', null, label), h('div', { class: 'dt' }, d, t), quick);
     }
     var nowDefault = isNew && !opts.prefill ? (day && day !== today() ? '' : Date.now()) : '';
+    // 5.4: find the patient in the HIS list (UMR No, IP No, name, mobile) and fill the form.
+    if (isNew && !opts.fromAdmission) {
+      var fq = h('input', { type: 'search', placeholder: 'Find patient in HIS list: UMR No, IP No, name or mobile', 'aria-label': 'Find patient in HIS list' });
+      var fres = h('ul', { class: 'list findres' });
+      fq.addEventListener('input', function () {
+        I.clear(fres);
+        var qv = fq.value.trim();
+        if (qv.length < 3) return;
+        I.searchIndex(qv).slice(0, 6).forEach(function (o) {
+          var erDayStart = Date.parse((day || today()) + 'T00:00:00+05:30');
+          var admittedNow = o.admn_dt >= erDayStart - 86400000 && o.admn_dt < erDayStart + 2 * 86400000;
+          fres.appendChild(h('li', { tabindex: 0, onclick: function () { pick(o, admittedNow); } },
+            h('div', { class: 'pt-row' }, h('span', { class: 'bed' }, o.bed || '—'), h('div', null, h('div', { class: 'nm' }, o.name),
+              h('div', { class: 'small muted' }, o.admn_no + ' · ' + o.umr_no + ' · admitted ' + I.fmtD(o.admn_dt) + (o.status !== 'IN' ? ' · discharged' : ''))),
+              h('span', { class: 'badge ' + (admittedNow ? 'navy' : 'grey') }, admittedNow ? 'Admitted from ER' : 'Copy details'))));
+        });
+        if (!fres.children.length) fres.appendChild(h('li', { class: 'muted small' }, 'Not in the HIS list. Type the details below.'));
+      });
+      body.appendChild(h('div', { class: 'findbox' }, h('div', { class: 'searchbox' }, I.icon('search', 16), fq), fres));
+    }
+    function pick(o, admitted) {
+      I.clear(fres); fq.value = '';
+      var tel = String(o.mobile || '').replace(/[^\d+]/g, '');
+      f.name.value = o.name; f.mobile.value = tel.replace(/\D/g, '').length >= 10 ? tel : ''; f.mr_no.value = o.umr_no || '';
+      if (admitted) {
+        if (!Array.prototype.some.call(f.admn_no.options, function (op) { return op.value === o.admn_no; })) {
+          f.admn_no.appendChild(h('option', { value: o.admn_no }, o.admn_no + (o.bed ? ' · bed ' + o.bed : '')));
+        }
+        f.admn_no.value = o.admn_no;
+        f.outcome.value = /icu/i.test(o.group || '') ? 'Admitted - ICU' : 'Admitted - Ward';
+        f.out_ts.value = o.admn_dt;
+        if (!f.in_ts.value) f.in_ts.value = o.admn_dt;
+        sync();
+      }
+      // age and sex from the patient card (cached on the server)
+      I.Api.call('getPatient', { admn_no: o.admn_no }).then(function (p) {
+        if (!f.age.value) f.age.value = String((p.fields.age && p.fields.age.value) || '').replace(/\D+$/, '');
+        var g = String((p.fields.gender && p.fields.gender.value) || '');
+        if (!f.sex.value) f.sex.value = /^f/i.test(g) ? 'F' : /^m/i.test(g) ? 'M' : '';
+        if (!f.consultant.value) f.consultant.value = (p.fields.consultant && p.fields.consultant.value) || '';
+      }).catch(function () { /* the rest is filled */ });
+      I.toast(admitted ? 'Filled from HIS: admitted as IP ' + o.admn_no : 'Details copied from HIS');
+    }
     var dl = h('datalist', { id: 'er-docs' }, (lists.doctors || []).map(function (x) { return h('option', { value: x }); }));
     body.appendChild(dl);
 
@@ -166,7 +260,7 @@
       seg('sex', 'Sex', ['M', 'F', 'Other']), txt('mobile', 'Contact No', { inputmode: 'tel' }),
       txt('diagnosis', 'Diagnosis', { wide: true }), sel('case_type', 'Case type', lists.er_case_type),
       seg('triage', 'Triage', lists.er_triage || []), sel('arrival_mode', 'Arrival mode', lists.er_arrival),
-      when('in_ts', 'ER in-time *', nowDefault));
+      when('in_ts', 'ER in-time *', nowDefault, true));
     if (isNew && !v.arrival_mode) f.arrival_mode.value = (lists.er_arrival || [])[0] || '';
     body.appendChild(g1);
 
@@ -230,7 +324,8 @@
       var out = {};
       Object.keys(f).forEach(function (k) { out[k] = f[k].value; });
       // IP No is sent only when changed by hand (otherwise the server links it by itself).
-      if (out.admn_no === (v.admn_no || '')) delete out.admn_no;
+      if (!isNew && out.admn_no === (v.admn_no || '')) delete out.admn_no;
+      if (isNew && !out.admn_no) delete out.admn_no;
       return out;
     }
     var buttons = [{ label: 'Cancel' }];
@@ -364,8 +459,8 @@
     }
     dayIn.addEventListener('change', function () { if (dayIn.value) I.go('er/night/' + dayIn.value); });
     dl.addEventListener('click', function () {
-      if (!xlsxReady() || !data) return;
-      window.XlsxExport.save(window.XlsxExport.buildErNight(data), 'ER Night Call Report ' + dmy(day) + '.xlsx', { title: 'ER Night Call Report', period: dmy(day) })
+      if (!data) return;
+      withXlsx().then(function () { return window.XlsxExport.save(window.XlsxExport.buildErNight(data), 'ER Night Call Report ' + dmy(day) + '.xlsx', { title: 'ER Night Call Report', period: dmy(day) }); })
         .catch(function (e) { I.toast(I.errText(e), true); });
     });
     load();
@@ -405,9 +500,9 @@
     }
     mIn.addEventListener('change', load);
     dl.addEventListener('click', function () {
-      if (!xlsxReady()) return;
       dl.disabled = true;
-      I.Api.call('erMonth', { month: mIn.value, excel: 'lama' }).then(function (d) {
+      Promise.all([I.Api.call('erMonth', { month: mIn.value, excel: 'lama' }), withXlsx()]).then(function (all) {
+        var d = all[0];
         return window.XlsxExport.save(window.XlsxExport.buildErLama(d), 'LAMA Tracker ' + mIn.value + '.xlsx', { title: 'LAMA Tracker', period: mIn.value });
       }).catch(function (e) { I.toast(I.errText(e), true); }).then(function () { dl.disabled = false; });
     });
@@ -466,9 +561,9 @@
     }
     mIn.addEventListener('change', load);
     dl.addEventListener('click', function () {
-      if (!xlsxReady()) return;
       dl.disabled = true;
-      I.Api.call('erMonth', { month: mIn.value, excel: 'footfall' }).then(function (d) {
+      Promise.all([I.Api.call('erMonth', { month: mIn.value, excel: 'footfall' }), withXlsx()]).then(function (all) {
+        var d = all[0];
         return window.XlsxExport.save(window.XlsxExport.buildErFootfall(d), 'ER Footfall Tracker ' + mIn.value + '.xlsx', { title: 'ER Footfall Tracker', period: mIn.value, freezeCols: 5 });
       }).catch(function (e) { I.toast(I.errText(e), true); }).then(function () { dl.disabled = false; });
     });

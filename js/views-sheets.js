@@ -15,21 +15,23 @@
   function loading(box) { I.clear(box).appendChild(h('div', { class: 'muted' }, h('span', { class: 'spin' }), ' Loading…')); }
   function fail(box, e) { I.clear(box).appendChild(h('div', { class: 'msg err' }, I.errText(e))); }
   function rupees(v) { return v === '' || v === undefined || v === null ? '' : Number(v).toLocaleString('en-IN'); }
-  function xlsxReady() {
-    if (window.XLSX) return true;
-    I.toast('The Excel library did not load. Check the internet connection and reload.', true);
-    return false;
-  }
+  /** 5.4: the Excel library loads only when a file is read or made. */
+  function withXlsx() { return I.loadLib('xlsx'); }
 
   /* ================= DAILY ESTIMATE SHEET ================= */
 
   Views.estimate = function (main) {
     var sub = h('div', { class: 'sub' }, 'Loading…');
     var dl = h('button', { class: 'btn' }, I.icon('file', 16), 'Download Excel');
-    main.appendChild(h('div', { class: 'pagehead' }, h('div', null, h('h1', null, 'Estimate sheet'), sub), dl));
+    // 5.4: Net Bill and Deposit from the HIS IP Expenditure report.
+    var expFile = h('input', { type: 'file', accept: '.xls,.xlsx,.csv', class: 'hidden' });
+    var expBtn = h('button', { class: 'btn', onclick: function () { expFile.click(); } }, I.icon('upload', 16), 'Upload expenditure report');
+    main.appendChild(h('div', { class: 'pagehead' }, h('div', null, h('h1', null, 'Estimate sheet'), sub), h('div', { class: 'row' }, expBtn, expFile, dl)));
+    var expMsg = h('div');
+    main.appendChild(expMsg);
     var q = h('input', { type: 'search', placeholder: 'Search by bed, name or IP no', 'aria-label': 'Search' });
     var pendingOnly = sessionStorage.getItem('icc.estp') === '1';
-    var chip = h('button', { class: 'chip' + (pendingOnly ? ' on' : '') }, 'Estimation not filled');
+    var chip = h('button', { class: 'chip' + (pendingOnly ? ' on' : '') }, 'Pending only');
     main.appendChild(h('div', { class: 'toolbar' }, h('div', { class: 'searchbox grow' }, I.icon('search', 16), q), chip));
     var box = h('div');
     main.appendChild(box);
@@ -45,14 +47,16 @@
     }
     function matches(r) {
       var s = q.value.trim().toLowerCase();
-      if (pendingOnly && r.estimation && !/^pending$/i.test(r.estimation)) return false;
+      if (pendingOnly && !r.pending) return false;
       if (!s) return true;
       return [r.bed, r.name, r.admn_no, r.umr_no].join(' ').toLowerCase().indexOf(s) >= 0;
     }
     function head() {
-      var filled = data.rows.filter(function (r) { return r.estimation && !/^pending$/i.test(r.estimation); }).length;
-      sub.textContent = data.rows.length + ' staying · ' + filled + ' with an estimate' +
-        (data.bedOccAt ? ' · Bed Occupancy upload of ' + data.bedOccAt : ' · no Bed Occupancy upload yet');
+      var pend = data.rows.filter(function (r) { return r.pending; }).length;
+      sub.textContent = data.rows.length + ' staying · ' + pend + ' pending' +
+        (data.bedOccAt ? ' · Bed Occupancy upload of ' + data.bedOccAt : ' · no Bed Occupancy upload yet') +
+        (data.expenditureAt ? ' · expenditure report of ' + data.expenditureAt : '');
+      chip.textContent = 'Pending only (' + pend + ')';
     }
     function draw() {
       I.clear(box);
@@ -83,21 +87,40 @@
       var est = inp('estimation', { placeholder: 'e.g. 1,75,000 to 2,00,000/- or pending', 'aria-label': 'Estimation for ' + r.name });
       var bill = inp('net_bill', { inputmode: 'decimal', 'aria-label': 'Net Bill of ' + r.name });
       var dep = inp('deposit', { inputmode: 'decimal', 'aria-label': 'Deposit of ' + r.name });
-      var timer = null;
+      var pend = h('input', { type: 'checkbox', checked: !!r.pending, 'aria-label': 'Estimation pending for ' + r.name });
+      var pendLabel = h('label', { class: 'pendtick' + (r.pending ? ' on' : '') }, pend, ' Pending');
+      var hint = h('div', { class: 'small muted esthis' });
+      function hisHint() {
+        I.clear(hint);
+        var ed = String(r.edited || '');
+        [['net_bill', 'Net Bill'], ['deposit', 'Deposit']].forEach(function (x) {
+          var his = r['his_' + x[0]];
+          if (his === '' || his === undefined) return;
+          hint.appendChild(h('span', null, ed.indexOf(x[0]) >= 0 ? x[1] + ' typed (HIS ' + rupees(his) + ') ' : x[1] + ' from HIS '));
+        });
+      }
+      hisHint();
+      var timer = null, pendSet = null;
       function save() {
         clearTimeout(timer);
         timer = setTimeout(function () {
           st.textContent = 'Saving…';
-          I.Api.call('saveEstimate', { admn_no: r.admn_no, actual_category: cat.value, estimation: est.value, net_bill: bill.value, deposit: dep.value })
+          var body = { admn_no: r.admn_no, actual_category: cat.value, estimation: est.value, net_bill: bill.value, deposit: dep.value };
+          if (pendSet !== null) body.pending = pendSet;
+          I.Api.call('saveEstimate', body)
             .then(function (d) {
               delete dirty[r.admn_no];
+              pendSet = null;
               Object.assign(r, d);
               bill.value = rupees(d.net_bill); dep.value = rupees(d.deposit);
+              pend.checked = !!d.pending; pendLabel.classList.toggle('on', !!d.pending);
+              hisHint();
               st.textContent = 'Saved';
               head();
             }).catch(function (e) { st.textContent = ''; st.appendChild(h('span', { class: 'bad' }, 'Not saved: ' + I.errText(e))); });
         }, 300);
       }
+      pend.addEventListener('change', function () { pendSet = pend.checked; pendLabel.classList.toggle('on', pend.checked); dirty[r.admn_no] = true; save(); });
       var over = r.net_bill !== '' && r.deposit !== '' && Number(r.net_bill) > Number(r.deposit);
       return h('div', { class: 'estrow' },
         h('div', { class: 'esthead' }, h('span', { class: 'bed' }, r.bed || '—'),
@@ -108,8 +131,14 @@
           h('label', { class: 'f wide2' }, h('span', null, 'Estimation'), est),
           h('label', { class: 'f' }, h('span', null, 'Net Bill (₹)'), bill),
           h('label', { class: 'f' }, h('span', null, 'Deposit (₹)'), dep)),
-        h('div', { class: 'estfoot' }, over ? h('span', { class: 'badge warn' }, 'Bill is above the deposit') : null, st));
+        h('div', { class: 'estfoot' }, pendLabel, over ? h('span', { class: 'badge warn' }, 'Bill is above the deposit') : null, hint, st));
     }
+    expFile.addEventListener('change', function () {
+      var file = expFile.files[0];
+      expFile.value = '';
+      if (!file) return;
+      Views._uploadExpenditure(file, expMsg).then(function (ok) { if (ok) { dirty = {}; I.swrClear(); load(); } });
+    });
     q.addEventListener('input', function () { if (data) draw(); });
     chip.addEventListener('click', function () {
       pendingOnly = !pendingOnly;
@@ -118,14 +147,41 @@
       if (data) draw();
     });
     dl.addEventListener('click', function () {
-      if (!xlsxReady()) return;
       dl.disabled = true;
-      I.Api.call('estimateSheet', { excel: true }).then(function (d) {
+      Promise.all([I.Api.call('estimateSheet', { excel: true }), withXlsx()]).then(function (all) {
+        var d = all[0];
         return window.XlsxExport.save(window.XlsxExport.buildEstimate(d), 'Daily Estimate Sheet ' + d.today + (S.boot.branch ? ' - ' + S.boot.branch.name : '') + '.xlsx',
           { title: 'Daily Estimate Sheet', period: d.today, freezeCols: 4 });
       }).catch(function (e) { I.toast(I.errText(e), true); }).then(function () { dl.disabled = false; });
     });
     load();
+  };
+
+  /**
+   * 5.4: read the HIS IP Expenditure report on the device and send only IP No, Net Amount, Advance Amount
+   * and Location. Used by the Estimate sheet and the Upload page. Resolves true when saved.
+   */
+  Views._uploadExpenditure = function (file, msgBox, parsed) {
+    I.clear(msgBox).appendChild(h('div', { class: 'msg info' }, h('span', { class: 'spin' }), ' Reading ' + file.name + '…'));
+    return I.loadLib('xlsx').then(function (XLSX) {
+      return parsed || new Promise(function (res, rej) {
+        var rd = new FileReader();
+        rd.onload = function () { try { res(window.HisParse.parseExpenditure(XLSX, new Uint8Array(rd.result))); } catch (e) { rej(e); } };
+        rd.onerror = function () { rej(new Error('Could not read the file.')); };
+        rd.readAsArrayBuffer(file);
+      });
+    }).then(function (p) {
+      if (!p || !p.rows.length) throw new Error(file.name + ' is not the IP Expenditure report (no "Admn No", "Net Amount" and "Advance Amount" columns).');
+      return I.Api.call('uploadExpenditure', { fileName: file.name, rows: p.rows });
+    }).then(function (r) {
+      I.clear(msgBox).appendChild(h('div', { class: 'msg ok' }, 'Expenditure report: ' + r.patients + ' patients · Net Bill / Deposit changed for ' + r.changed +
+        (r.kept ? ' · ' + r.kept + ' typed value(s) kept' : '') + (r.notFound ? ' · ' + r.notFound + ' not in the patient list' : '') +
+        (r.otherLocation ? ' · ' + r.otherLocation + ' row(s) of another location skipped' : '') + '.'));
+      return true;
+    }).catch(function (e) {
+      I.clear(msgBox).appendChild(h('div', { class: 'msg err' }, I.errText(e)));
+      return false;
+    });
   };
 
   /* ================= DISCHARGE TAT ================= */
@@ -224,9 +280,8 @@
     file.addEventListener('change', function () {
       var f = file.files[0];
       if (!f) return;
-      if (!xlsxReady()) { file.value = ''; return; }
       I.clear(out).appendChild(h('div', { class: 'muted' }, h('span', { class: 'spin' }), ' Reading ' + f.name + '…'));
-      f.arrayBuffer().then(function (buf) {
+      withXlsx().then(function () { return f.arrayBuffer(); }).then(function (buf) {
         var parsed = window.HisParse.parseTat(window.XLSX, new Uint8Array(buf));
         if (!parsed.rows.length) throw new Error('The file has no rows with an IPD No.');
         I.clear(out).appendChild(h('div', { class: 'muted' }, h('span', { class: 'spin' }), ' Uploading ' + parsed.rows.length + ' rows…'));
@@ -243,10 +298,10 @@
         .then(function () { file.value = ''; });
     });
     dl.addEventListener('click', function () {
-      if (!xlsxReady()) return;
       dl.disabled = true;
       var month = day.slice(0, 7);
-      I.Api.call('tatMonth', { month: month }).then(function (d) {
+      Promise.all([I.Api.call('tatMonth', { month: month }), withXlsx()]).then(function (all) {
+        var d = all[0];
         var title = 'Discharge Excel Sheet ' + dmy(day).slice(3).replace('-', '.');
         return window.XlsxExport.save(window.XlsxExport.buildTat(d, title), 'Discharge TAT ' + dmy(month + '-01').slice(3) + (S.boot.branch ? ' - ' + S.boot.branch.name : '') + '.xlsx',
           { title: 'Discharge TAT', period: dmy(month + '-01').slice(3), freezeCols: 4 });

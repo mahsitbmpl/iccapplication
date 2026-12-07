@@ -218,6 +218,33 @@
     throw new Error('This is not the HIS TAT report (no "IPD No." and "Clinical Date" columns).');
   }
 
-  var api = { parseHis: parseHis, parseBeds: parseBeds, parseTablet: parseTablet, parseTat: parseTat, toMs: toMs, detect: detect, extract: extract, readWorkbook: readWorkbook };
+  /**
+   * Version 5.4: HIS "IP Expenditure Report". Only IP No, Net Amount, Advance Amount and Location are sent.
+   * Returns null when the file is not this report (so the HIS upload can try the other file types).
+   */
+  function parseExpenditure(XLSX, data) {
+    var wb = XLSX.read(data, { type: 'array', sheetRows: MAX_ROWS, cellDates: false, dense: true, raw: true });
+    for (var s = 0; s < wb.SheetNames.length; s++) {
+      var aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[s]], { header: 1, raw: true, defval: '', blankrows: true });
+      for (var r = 0; r < Math.min(15, aoa.length); r++) {
+        var hk = (aoa[r] || []).map(key);
+        var ca = hk.indexOf('admnno'), cn = hk.indexOf('netamount'), cd = hk.indexOf('advanceamount');
+        if (ca < 0 || cn < 0 || cd < 0) continue;
+        var cl = hk.indexOf('locationname'), rows = [], emptyRun = 0;
+        for (var i = r + 1; i < aoa.length; i++) {
+          var row = aoa[i] || [];
+          if (row.every(blank)) { if (++emptyRun >= 3) break; continue; }
+          emptyRun = 0;
+          var admn = String(row[ca] || '').trim();
+          if (!admn || admn === '-') continue;
+          rows.push({ admn_no: admn, net: row[cn], advance: row[cd], location: cl < 0 ? '' : String(row[cl] || '').trim() });
+        }
+        return { rows: rows, sheetName: wb.SheetNames[s] };
+      }
+    }
+    return null;
+  }
+
+  var api = { parseHis: parseHis, parseBeds: parseBeds, parseTablet: parseTablet, parseTat: parseTat, parseExpenditure: parseExpenditure, toMs: toMs, detect: detect, extract: extract, readWorkbook: readWorkbook };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.HisParse = api;
 })(this);

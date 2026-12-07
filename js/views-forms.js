@@ -313,6 +313,11 @@
         var body = { kind: def.kind, act_id: rec ? rec.id : '', admn_no: p ? p.admn_no : '', day: v.day, floor: v.floor, data: v.data, manual: v.manual };
         // New records also save without a network (version 5.3): they wait on the device and go when it returns.
         var sending = rec ? I.Api.call('saveActivity', body) : I.saveOrQueue('saveActivity', body, def.label + (p ? ' · ' + p.name : ''));
+        if (!rec) {
+          var uk = 'formuse.' + (S.profile ? S.profile.user.user_id : ''), use = I.Store.get(uk, {});
+          use[def.kind] = (use[def.kind] || 0) + 1;
+          I.Store.set(uk, use);
+        }
         sending.then(function (d) {
           if (d.queued) { I.toast('No network: ' + def.label + ' saved on this device. It is sent when the network is back.'); return; }
           if (d.picks) S.boot.settings.pick_lists = d.picks;
@@ -349,21 +354,41 @@
     }, 60);
   }
 
+  /**
+   * 5.4: Remove = pick a reason (one tap), the record goes at once, and "Removed · Undo" stays 5 seconds.
+   * The server is told only when the 5 seconds are over, so Undo needs no second call.
+   */
   function removeRecord(rec, onDone) {
-    var reason = h('input', { type: 'text', placeholder: 'For example: entered twice' });
     var err = h('div');
-    I.modal('Remove ' + label(rec.k) + '?', h('div', null, h('p', null, 'The record stays in the audit trail as removed.'), err,
-      h('label', { class: 'f' }, h('span', null, 'Reason'), reason)), [
-      { label: 'Cancel' },
-      { label: 'Remove', danger: true, onClick: function () {
-        if (!reason.value.trim()) { I.clear(err).appendChild(h('div', { class: 'msg err' }, 'Give a reason.')); return false; }
-        return I.Api.call('voidActivity', { act_id: rec.id, reason: reason.value.trim() }).then(function (d) {
+    var other = h('input', { type: 'text', placeholder: 'Other reason' });
+    var m;
+    function go(reason) {
+      if (!reason) { I.clear(err).appendChild(h('div', { class: 'msg err' }, 'Give a reason.')); return false; }
+      if (m) m.close();
+      var hide = document.querySelectorAll('[data-act="' + rec.id + '"]');
+      Array.prototype.forEach.call(hide, function (el) { el.style.display = 'none'; });
+      I.undoToast(label(rec.k) + ' removed.', function () {
+        Array.prototype.forEach.call(hide, function (el) { el.style.display = ''; });
+        I.toast('Kept');
+      }, function () {
+        I.Api.call('voidActivity', { act_id: rec.id, reason: reason }).then(function (d) {
           if (d.patient) S.patients[d.patient.admn_no] = d.patient;
-          I.toast('Removed');
           if (onDone) onDone(d);
-          return true;
-        }).catch(function (e) { I.clear(err).appendChild(h('div', { class: 'msg err' }, I.errText(e))); return false; });
-      } }
+        }).catch(function (e) {
+          Array.prototype.forEach.call(hide, function (el) { el.style.display = ''; });
+          I.toast('Not removed: ' + I.errText(e), true);
+        });
+      });
+      return true;
+    }
+    var chips = h('div', { class: 'chips' });
+    ['Entered twice', 'Wrong patient', 'Entered by mistake'].forEach(function (r) {
+      chips.appendChild(h('button', { type: 'button', class: 'chip', onclick: function () { go(r); } }, r));
+    });
+    m = I.modal('Remove ' + label(rec.k) + '?', h('div', null, h('p', { class: 'small muted' }, 'Tap the reason. The record stays in the audit trail as removed; you can still Undo for 5 seconds.'),
+      err, chips, h('label', { class: 'f' }, h('span', null, 'Other reason'), other)), [
+      { label: 'Cancel' },
+      { label: 'Remove', danger: true, onClick: function () { return go(other.value.trim()); } }
     ]);
   }
 
@@ -495,7 +520,15 @@
       var def = formDef(k);
       if (!def || !I.can(def.perm) || hist || def.retired) return;
       if (k === 'dama_dor' && p.status !== 'IN') return;
-      add.appendChild(h('button', { class: 'chip add', onclick: function () { openForm({ kind: k, patient: p, onSaved: onChange }); } }, '+ ' + def.label));
+      add.appendChild(h('button', { class: 'chip add', 'data-kind': k, onclick: function () { openForm({ kind: k, patient: p, onSaved: onChange }); } }, '+ ' + def.label));
+    });
+    // 5.4: the 3 records this person adds most come first, as bigger buttons.
+    var use = I.Store.get('formuse.' + (S.profile ? S.profile.user.user_id : ''), {});
+    var kinds = Array.prototype.slice.call(add.querySelectorAll('[data-kind]'));
+    kinds.sort(function (a, b) { return (use[b.getAttribute('data-kind')] || 0) - (use[a.getAttribute('data-kind')] || 0); });
+    kinds.forEach(function (b, i) {
+      if (i < 3 && use[b.getAttribute('data-kind')]) b.classList.add('top');
+      add.appendChild(b);
     });
     if (add.children.length) card.appendChild(add);
     if (!acts.length) card.appendChild(h('p', { class: 'muted small' }, hist ? 'No ICC records.' : 'No ICC records yet. Use the buttons above to add one.'));
@@ -505,7 +538,7 @@
       if (!byKind[k]) return;
       var ul = h('ul', { class: 'reclist' });
       byKind[k].forEach(function (a) {
-        ul.appendChild(h('li', { onclick: function () { if (!a.saving) showRecord(a, onChange, p); }, tabindex: 0, class: a.saving ? 'saving' : null },
+        ul.appendChild(h('li', { 'data-act': a.id, onclick: function () { if (!a.saving) showRecord(a, onChange, p); }, tabindex: 0, class: a.saving ? 'saving' : null },
           h('div', { class: 'recmain' }, h('span', { class: 'rectext' }, summary(k, a.data || {}) || label(k)), stBadge(a)),
           h('div', { class: 'small muted' }, fmtDay(a.d) + ' · ' + a.u + (a.dep ? ' · ' + a.dep : ''))));
       });
@@ -710,7 +743,7 @@
           // Version 5.3: Google review shows the patient's details.
           var det = kind === 'google_review' && r.admn ? h('div', { class: 'small ptdet' }, 'UMR ' + (r.umr || sn.umr_no || '—') + ' · IP ' + r.admn +
             (sn.consultant ? ' · ' + sn.consultant : '') + (sn.bed ? ' · bed ' + sn.bed : '') + (r.floor ? ' · ' + r.floor : '')) : null;
-          ul.appendChild(h('li', { tabindex: 0, onclick: function () { if (r.admn && kind !== 'google_review') I.go('patient/' + encodeURIComponent(r.admn)); else showRecord(r, load); } },
+          ul.appendChild(h('li', { 'data-act': r.id, tabindex: 0, onclick: function () { if (r.admn && kind !== 'google_review') I.go('patient/' + encodeURIComponent(r.admn)); else showRecord(r, load); } },
             h('div', { class: 'recmain' }, h('span', { class: 'rectext' }, (who ? who + ' · ' : '') + (summary(kind, r.data) || def.label)), stBadge(r),
               r.manual ? h('span', { class: 'badge warn' }, 'Not from HIS') : null),
             det,
@@ -834,7 +867,7 @@
       var file = input.files[0];
       if (!file) return;
       I.clear(out).appendChild(h('div', { class: 'muted' }, h('span', { class: 'spin' }), ' Reading ' + file.name + '…'));
-      file.arrayBuffer().then(function (buf) {
+      I.loadLib('xlsx').then(function () { return file.arrayBuffer(); }).then(function (buf) {
         var parsed = window.HisParse.parseTablet(window.XLSX, new Uint8Array(buf));
         if (!parsed.rows.length) throw new Error('The file has no feedback rows.');
         I.clear(out).appendChild(h('div', { class: 'muted' }, h('span', { class: 'spin' }), ' Uploading ' + parsed.rows.length + ' rows…'));

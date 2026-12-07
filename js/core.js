@@ -67,6 +67,8 @@
     pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
     cloudoff: '<path d="m2 2 20 20"/><path d="M5.78 5.78A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.31-.2"/><path d="M21.53 16.11A4.5 4.5 0 0 0 17.5 10h-1.79A7 7 0 0 0 9.5 5.06"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+    eyeoff: '<path d="M10.7 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.2 3.2M6.6 6.6C3.7 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="m2 2 20 20"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
     pdf: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 15h6M9 18h4"/>',
     edit: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
@@ -97,6 +99,7 @@
       Object.keys(localStorage).forEach(function (k) {
         if (k.indexOf('icc.') !== 0) return;
         if (keepOutbox && k.indexOf('icc.outbox.') === 0) return;
+        if (/^icc\.(textsize|sigFinger|formuse\.)/.test(k)) return;     // device settings, no patient data
         localStorage.removeItem(k);
       });
     }
@@ -165,6 +168,27 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { t.className = ''; }, isErr ? 5000 : 2600);
   }
+  /**
+   * 5.4: "Removed · Undo" for a few seconds. commit() runs when the time is up (or another undo toast
+   * replaces this one); undo() runs if the person presses Undo, and nothing is sent.
+   */
+  var undoPending = null;
+  function undoToast(msg, undo, commit, ms) {
+    if (undoPending) undoPending.go();
+    var t = $('#toast');
+    var done = false;
+    var p = { go: function () { if (done) return; done = true; clearTimeout(timer); t.className = ''; undoPending = null; commit(); } };
+    clear(t);
+    t.appendChild(document.createTextNode(msg + ' '));
+    t.appendChild(h('button', { class: 'undobtn', onclick: function () {
+      if (done) return; done = true; clearTimeout(timer); t.className = ''; undoPending = null; undo();
+    } }, 'Undo'));
+    t.className = 'show withaction';
+    clearTimeout(toastTimer);
+    var timer = setTimeout(p.go, ms || 5000);
+    undoPending = p;
+  }
+  window.addEventListener('pagehide', function () { if (undoPending) undoPending.go(); });
   function errText(e) { return e && e.message ? e.message : String(e); }
 
   function modal(title, body, actions) {
@@ -286,10 +310,16 @@
     return 'swr.' + uid + '.' + State.branchId + '.' + action + '.' + JSON.stringify(params || {});
   }
   function swrClear() { SWR_MEM = {}; }
+  /** 5.4: an answer that came with another call (for example the to-do with the start-up call). */
+  function swrSeed(action, params, d) {
+    if (!d) return;
+    SWR_MEM[swrKey(action, params)] = { d: d, s: JSON.stringify(d), at: Date.now() };
+  }
   function swr(action, params, onData) {
     var key = swrKey(action, params);
     var cached = SWR_MEM[key] || Store.get(key, null);
     if (cached) { try { onData(cached.d, true); } catch (e) { console.error(e); } }
+    if (cached && cached.at && Date.now() - cached.at < 60000) return Promise.resolve(cached.d);   // seeded less than a minute ago
     return Api.call(action, params || {}).then(function (d) {
       var s = JSON.stringify(d);
       var fresh = { d: d, s: s };
@@ -311,11 +341,18 @@
 
   /* ---------- libraries loaded only when needed (Excel styling, PDF) ---------- */
   var LIBS = {
+    // 5.4: Settings, Users, Branches, System (rarely opened) and the Excel builders load when needed
+    more: { src: 'js/more.min.js', ready: function () { return window.Views && window.Views.settings; } },
+    xlsxexport: { src: 'js/xlsx-export.min.js', ready: function () { return window.XlsxExport; } },
+    // SheetJS: from its CDN, else the copy in js/vendor (5.4: loaded only when a file is read or built)
+    sheetjs: { src: 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js', fallback: 'js/vendor/xlsx.full.min.js', ready: function () { return window.XLSX; } },
     exceljs: { src: 'js/vendor/exceljs.min.js', ready: function () { return window.ExcelJS; } },
     jspdf: { src: 'js/vendor/jspdf.umd.min.js', ready: function () { return window.jspdf && window.jspdf.jsPDF; } }
   };
   var libWait = {};
   function loadLib(name) {
+    // "xlsx" = SheetJS and the app's Excel builders together
+    if (name === 'xlsx') return loadLib('sheetjs').then(function () { return loadLib('xlsxexport'); }).then(function () { return window.XLSX; });
     var L = LIBS[name];
     if (L.ready()) return Promise.resolve(L.ready());
     if (libWait[name]) return libWait[name];
@@ -323,7 +360,17 @@
       var s = document.createElement('script');
       s.src = L.src;
       s.onload = function () { L.ready() ? resolve(L.ready()) : reject(new Error('The ' + name + ' library did not start.')); };
-      s.onerror = function () { delete libWait[name]; reject(new Error('Could not load the ' + name + ' library. Check the connection and try again.')); };
+      s.onerror = function () {
+        if (L.fallback && s.src.indexOf(L.fallback) < 0) {
+          var f = document.createElement('script');
+          f.src = L.fallback;
+          f.onload = s.onload;
+          f.onerror = function () { delete libWait[name]; reject(new Error('Could not load the Excel library. Check the connection and try again.')); };
+          document.head.appendChild(f);
+          return;
+        }
+        delete libWait[name]; reject(new Error('Could not load the ' + name + ' library. Check the connection and try again.'));
+      };
       document.head.appendChild(s);
     });
     return libWait[name];
@@ -399,7 +446,17 @@
     });
   }
 
+  /** "07-12-2026 15:40" or a timestamp -> "3:40 PM". */
+  function t12(v) {
+    var hm = typeof v === 'number' ? new Date(v + 5.5 * 3600000).toISOString().slice(11, 16) : String(v || '').slice(11, 16);
+    if (!/^\d\d:\d\d$/.test(hm)) return String(v || '');
+    var hh = Number(hm.slice(0, 2));
+    return ((hh + 11) % 12 + 1) + ':' + hm.slice(3) + (hh < 12 ? ' AM' : ' PM');
+  }
+  function todayKey() { return new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10); }
+
   window.ICC = {
+    t12: t12, todayKey: todayKey, swrSeed: swrSeed, undoToast: undoToast,
     loadLib: loadLib, cid: cid, Outbox: Outbox, saveOrQueue: saveOrQueue,
     swr: swr, prefetch: prefetch, swrClear: swrClear,
     h: h, icon: icon, clear: clear, $: $, fmtD: fmtD, fmtDT: fmtDT, dayStart: dayStart, Store: Store, State: State, Api: Api,

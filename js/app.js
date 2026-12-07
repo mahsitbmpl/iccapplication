@@ -43,6 +43,7 @@
       { page: 'branches', label: 'Branches', superOnly: true }] }
   ];
   var EXTRA_PAGE_SECTION = { patient: 'patients', upload: 'home' };
+  var LAZY_PAGES = ['settings', 'users', 'branches', 'system'];
   function pageAllowed(pg) {
     if (pg.superOnly) return !!(S.profile && S.profile.user.is_super);
     return !pg.perm || [].concat(pg.perm).some(I.can);
@@ -77,6 +78,20 @@
     },
 
     /* ---------- auth screens ---------- */
+    /** 5.4: password box with a show / hide eye, to check what was typed. */
+    pw: function (input) {
+      var btn = h('button', { type: 'button', class: 'pweye', 'aria-label': 'Show password', 'aria-pressed': 'false' }, I.icon('eye', 18));
+      btn.addEventListener('click', function () {
+        var show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+        btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+        I.clear(btn).appendChild(I.icon(show ? 'eyeoff' : 'eye', 18));
+        input.focus();
+      });
+      return h('span', { class: 'pwwrap' }, input, btn);
+    },
+
     showLogin: function (msg) {
       var err = h('div');
       if (msg) err.appendChild(h('div', { class: 'msg warn' }, msg));
@@ -93,7 +108,7 @@
           err.appendChild(h('div', { class: 'msg err' }, I.errText(e)));
           btn.disabled = false; btn.textContent = 'Log in';
         });
-      } }, h('label', { class: 'f' }, h('span', null, 'Username'), u), h('label', { class: 'f' }, h('span', null, 'Password'), p), err, btn);
+      } }, h('label', { class: 'f' }, h('span', null, 'Username'), u), h('label', { class: 'f' }, h('span', null, 'Password'), App.pw(p)), err, btn);
       I.clear(root).appendChild(h('div', { class: 'auth' }, App.logo(), h('div', { class: 'card' }, form), App.footer()));
       setTimeout(function () { u.focus(); }, 30);
     },
@@ -114,8 +129,8 @@
       } },
         h('p', { class: 'small' }, 'First start. Enter the setup code shown in the Apps Script log after running setup(), and choose the admin password (8+ characters, letters and numbers).'),
         h('label', { class: 'f' }, h('span', null, 'Setup code'), code),
-        h('label', { class: 'f' }, h('span', null, 'New admin password'), p1),
-        h('label', { class: 'f' }, h('span', null, 'Repeat password'), p2), err, btn);
+        h('label', { class: 'f' }, h('span', null, 'New admin password'), App.pw(p1)),
+        h('label', { class: 'f' }, h('span', null, 'Repeat password'), App.pw(p2)), err, btn);
       I.clear(root).appendChild(h('div', { class: 'auth' }, App.logo(), h('div', { class: 'card' }, form), App.footer()));
     },
 
@@ -136,9 +151,9 @@
         }).catch(function (e) { err.appendChild(h('div', { class: 'msg err' }, I.errText(e))); btn.disabled = false; });
       } },
         h('p', { class: 'small' }, forced ? 'Please choose your own password before you start.' : 'Change your password.'),
-        h('label', { class: 'f' }, h('span', null, forced ? 'Temporary password' : 'Current password'), o),
-        h('label', { class: 'f' }, h('span', null, 'New password (8+ characters, letters and numbers)'), p1),
-        h('label', { class: 'f' }, h('span', null, 'Repeat new password'), p2), err, btn,
+        h('label', { class: 'f' }, h('span', null, forced ? 'Temporary password' : 'Current password'), App.pw(o)),
+        h('label', { class: 'f' }, h('span', null, 'New password (8+ characters, letters and numbers)'), App.pw(p1)),
+        h('label', { class: 'f' }, h('span', null, 'Repeat new password'), App.pw(p2)), err, btn,
         forced ? h('p', { class: 'small' }, h('a', { href: '#', onclick: function (e) { e.preventDefault(); App.logout(); } }, 'Log out')) : null);
       I.clear(root).appendChild(h('div', { class: 'auth' }, App.logo(), h('div', { class: 'card' }, form), App.footer()));
     },
@@ -220,6 +235,7 @@
         var changed = !S.boot || S.boot.dataVersion !== boot.dataVersion;
         S.boot = boot; I.Store.set('boot.' + bid, boot);
         App.checkVersions(boot.appVersion);
+        if (boot.todo) { I.swrSeed('todo', {}, boot.todo); App.setBadges(boot.todo); }
         App.prefetchScreens();
         I.Outbox.flush();
         if (App.callsOnly()) { if (changed) App.render(); return; }
@@ -335,7 +351,9 @@
       }
       I.Outbox.listeners = [showOut];
       showOut();
+      setTimeout(function () { if (App._lastTodo) App.setBadges(App._lastTodo); }, 0);
       var main = h('main', { class: 'main', id: 'main' });
+      App.touchNav(main);
       var top = h('header', { class: 'topbar' },
         h('a', { class: 'top-brand', href: '#/home' }, h('img', { src: 'img/mark.png', alt: '', width: 26, height: 26 }), h('span', { class: 'wordmark' }, 'MAHS ICC')),
         branchControl(),
@@ -365,6 +383,13 @@
       var r = I.route();
       var sec = r.page === 'more' ? 'more' : sectionOf(r.page);
       document.querySelectorAll('[data-sec]').forEach(function (a) { a.classList.toggle('active', a.getAttribute('data-sec') === sec); });
+      // 5.4: Settings, Users, Branches and System are in a second file, fetched the first time one is opened.
+      if (!window.Views[r.page] && LAZY_PAGES.indexOf(r.page) >= 0) {
+        I.clear(main).appendChild(h('div', { class: 'muted' }, h('span', { class: 'spin' }), ' Opening…'));
+        I.loadLib('more').then(function () { if (I.route().page === r.page) App.render(); })
+          .catch(function (e) { I.clear(main).appendChild(h('div', { class: 'msg err' }, I.errText(e))); });
+        return;
+      }
       var view = window.Views[r.page] || window.Views.home;
       if (App.callsOnly()) view = window.Views.calls;           // Reception opens only the Calls page
       I.clear(main);
@@ -384,6 +409,68 @@
   };
 
   App.sections = visibleSections;
+
+  /**
+   * 5.4 on tablets and phones: swipe left / right to the next or previous tab of the section,
+   * and pull down at the top of a screen to refresh it.
+   */
+  App.touchNav = function (main) {
+    var x0 = 0, y0 = 0, t0 = 0, active = false, atTop = false;
+    var pull = h('div', { class: 'pullhint' }, 'Release to refresh');
+    function skip(el) {
+      for (; el && el !== main; el = el.parentNode) {
+        if (/^(INPUT|TEXTAREA|SELECT|CANVAS)$/.test(el.tagName)) return true;
+        if (el.scrollWidth > el.clientWidth + 4 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true;   // a sideways list
+      }
+      return false;
+    }
+    main.addEventListener('touchstart', function (e) {
+      if (e.touches.length !== 1 || skip(e.target)) { active = false; return; }
+      active = true; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now(); atTop = window.scrollY <= 0;
+    }, { passive: true });
+    main.addEventListener('touchmove', function (e) {
+      if (!active || !atTop) return;
+      var dy = e.touches[0].clientY - y0;
+      if (dy > 90 && Math.abs(e.touches[0].clientX - x0) < 60) { if (!pull.parentNode) main.insertBefore(pull, main.firstChild); }
+      else if (pull.parentNode) pull.remove();
+    }, { passive: true });
+    main.addEventListener('touchend', function (e) {
+      if (!active) return;
+      active = false;
+      var t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0;
+      if (pull.parentNode) {
+        pull.remove();
+        I.swrClear(); S.patients = {};
+        I.toast('Refreshing…');
+        App.refreshIndex().catch(function () {}).then(function () { App.render(); });
+        return;
+      }
+      if (Date.now() - t0 > 600 || Math.abs(dx) < 90 || Math.abs(dy) > Math.abs(dx) / 2) return;
+      var tabs = Array.prototype.slice.call(main.querySelectorAll('.sectabs a'));
+      var i = tabs.map(function (a) { return a.classList.contains('on'); }).indexOf(true);
+      if (i < 0) return;
+      var next = tabs[dx < 0 ? i + 1 : i - 1];
+      if (next) location.hash = next.getAttribute('href');
+    }, { passive: true });
+  };
+
+  /** 5.4: bigger text on this device (More → Text size). */
+  App.applyTextSize = function () {
+    document.documentElement.classList.toggle('bigtext', I.Store.get('textsize', '') === 'large');
+  };
+  App.applyTextSize();
+  /** 5.4: counts on the menu (Feedback: negative feedback not resolved), so nobody opens a screen just to check. */
+  App.setBadges = function (todo) {
+    App._lastTodo = todo;
+    var n = todo ? todo.negOpen || 0 : 0;
+    document.querySelectorAll('[data-sec="feedback"]').forEach(function (a) {
+      var b = a.querySelector('.navcount');
+      if (!n) { if (b) b.remove(); return; }
+      if (!b) { b = h('span', { class: 'navcount' }); a.appendChild(b); }
+      b.textContent = n > 99 ? '99+' : String(n);
+      b.setAttribute('aria-label', n + ' negative feedback not resolved');
+    });
+  };
   window.App = App;
   document.addEventListener('DOMContentLoaded', App.init);
 })();

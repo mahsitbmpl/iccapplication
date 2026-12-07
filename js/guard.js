@@ -15,15 +15,7 @@
     try { window.top.location = window.self.location.href; } catch (e) { /* blocked: stay hidden */ }
     return;
   }
-  // Excel library: if the CDN cannot be reached, use the copy in js/vendor/ (if it was uploaded).
-  window.addEventListener('error', function (e) {
-    var t = e.target;
-    if (t && t.id === 'xlsx-cdn' && !window.XLSX) {
-      var s = document.createElement('script');
-      s.src = 'js/vendor/xlsx.full.min.js';
-      document.head.appendChild(s);
-    }
-  }, true);
+  // (5.4: the Excel library is loaded only when needed; core.js falls back to js/vendor if its website is blocked.)
   function editable(el) {
     return el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
   }

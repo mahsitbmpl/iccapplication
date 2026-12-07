@@ -115,7 +115,7 @@
       if (!list.length) { box.appendChild(h('p', { class: 'muted' }, 'No feedback with these filters.')); return; }
       var ul = h('ul', { class: 'reclist fblist' });
       list.slice(0, shown).forEach(function (r) {
-        ul.appendChild(h('li', { tabindex: 0, class: r.st === 'Negative' ? 'neg' : null, onclick: function () { open1(r); } },
+        ul.appendChild(h('li', { 'data-act': r.id, tabindex: 0, class: r.st === 'Negative' ? 'neg' : null, onclick: function () { open1(r); } },
           h('div', { class: 'recmain' }, h('span', { class: 'badge grey' }, TYPE_LABEL[r._type] || r.k),
             h('span', { class: 'rectext' }, textOf(r)), Views._stBadge(r)),
           h('div', { class: 'small muted' }, dmy(r.d) + ' · ' + (r.name || (r.data && r.data.reviewer) || 'On floor') + (r._bed ? ' · bed ' + r._bed : '') +
@@ -140,7 +140,7 @@
     xl.addEventListener('click', function () {
       if (!acts) return;
       xl.disabled = true;
-      window.XlsxExport.feedbackWorkbook(rows(), { from: from.value, to: to.value, filters: f, typeLabel: TYPE_LABEL })
+      I.loadLib('xlsx').then(function () { return window.XlsxExport.feedbackWorkbook(rows(), { from: from.value, to: to.value, filters: f, typeLabel: TYPE_LABEL }); })
         .then(function () { I.toast('Excel ready'); }).catch(function (e) { I.toast(I.errText(e), true); }).then(function () { xl.disabled = false; });
     });
     load();

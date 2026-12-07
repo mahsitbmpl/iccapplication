@@ -14,6 +14,7 @@
   var IST = 5.5 * 3600000;
   function today() { return new Date(Date.now() + IST).toISOString().slice(0, 10); }
   function dmy(day) { return day ? day.slice(8, 10) + '-' + day.slice(5, 7) + '-' + day.slice(0, 4) : ''; }
+  function prevDay(d) { return new Date(Date.parse(d + 'T12:00:00Z') - 86400000).toISOString().slice(0, 10); }
   function cfg() { return S.boot.round || { services: [], relations: [], remarks: [], confirmEn: '', confirmHi: '' }; }
   function groups() { return (S.boot.settings.report_groups || []); }
   var SHORT = { nursing: 'Nursing', doctor: 'Doctor', housekeeping: 'HK', food: 'Food', maintenance: 'Maint.' };
@@ -44,11 +45,12 @@
     var showBar = h('div', { class: 'seg', role: 'group', 'aria-label': 'Show' });
     var prog = h('div', { class: 'rprog' });
     var grid = h('div', { class: 'rgrid' });
-    var pdfBtn = h('button', { class: 'btn' }, I.icon('pdf', 16), 'PDF sheet');
+    var pdfBtn = h('button', { class: 'btn' }, I.icon('pdf', 16), 'PDF this floor');
+    var pdfAll = h('button', { class: 'btn' }, I.icon('pdf', 16), 'PDF all floors');
     var xlBtn = h('button', { class: 'btn' }, I.icon('file', 16), 'Excel');
     main.appendChild(h('div', { class: 'card roundcard' }, floorBar,
       h('div', { class: 'toolbar' }, unitBar, h('span', { class: 'spacer' }), showBar,
-        h('label', { class: 'f inline' }, h('span', null, 'Day'), dayIn), pdfBtn, xlBtn),
+        h('label', { class: 'f inline' }, h('span', null, 'Day'), dayIn), pdfBtn, pdfAll, xlBtn),
       prog, grid));
 
     function drawBars() {
@@ -132,6 +134,7 @@
 
     dayIn.addEventListener('change', load);
     pdfBtn.addEventListener('click', function () { downloadPdf(floor, dayIn.value, pdfBtn); });
+    pdfAll.addEventListener('click', function () { downloadPdf('', dayIn.value, pdfAll); });
     xlBtn.addEventListener('click', function () { downloadExcel(dayIn.value, dayIn.value, floor, xlBtn); });
     var onOutbox = function () { if (I.route().page === 'round' && document.body.contains(grid)) draw(); };
     onOutbox._round = true;
@@ -193,7 +196,12 @@
       svcRows,
       h('div', { class: 'rf-sec' }, h('h3', null, 'Bill explained'), billBar),
       h('div', { class: 'rf-sec' }, h('h3', null, 'Remarks'), remarks, chips),
-      h('div', { class: 'rf-sec' }, h('h3', null, 'Relative'), h('label', { class: 'f' }, h('span', null, 'Name'), signer), h('span', { class: 'small muted' }, 'Relation'), relSel),
+      h('div', { class: 'rf-sec' }, h('h3', null, 'Relative'),
+        // 5.4: the relative who signed in the last two days, filled with one tap (the signature is still needed)
+        p.last && !v.signer ? h('button', { type: 'button', class: 'chip lastsigner', onclick: function (e) {
+          signer.value = p.last.signer; v.relation = p.last.relation; drawRel(); e.currentTarget.remove();
+        } }, I.icon('check', 14), p.last.signer + ' (' + p.last.relation + ') · same as ' + (p.last.d === prevDay(day) ? 'yesterday' : dmy(p.last.d))) : null,
+        h('label', { class: 'f' }, h('span', null, 'Name'), signer), h('span', { class: 'small muted' }, 'Relation'), relSel),
       h('div', { class: 'rf-confirm' }, h('p', null, C.confirmEn), h('p', { lang: 'hi' }, C.confirmHi)),
       pad.el);
     function read() {
@@ -354,45 +362,74 @@
     });
   }
 
+  /** 5.4: PDF of one floor, or of all floors (ICU included) with a summary page first. */
   function downloadPdf(floor, day, btn) {
     btn.disabled = true;
-    var old = btn.textContent;
+    var old = btn.lastChild.textContent;
     btn.lastChild.textContent = 'Preparing…';
-    Promise.all([I.loadLib('jspdf'), I.Api.call('roundSheet', { day: day, floor: floor }), logoData()]).then(function (r) {
-      var doc = buildPdf(r[0], r[1], floor, day, r[2]);
-      doc.save('Daily Patient Feedback ' + floor + ' ' + dmy(day) + '.pdf');
-      I.toast('PDF ready');
+    var all = !floor;
+    Promise.all([I.loadLib('jspdf'), I.Api.call('roundSheet', { day: day, floor: floor || '' }), logoData()]).then(function (r) {
+      var floors = all ? groups().map(function (g) { return g.name; }) : [floor];
+      var doc = buildPdf(r[0], r[1], floors, day, r[2]);
+      var name = 'Daily Patient Feedback ' + (all ? 'all floors' : floor) + ' ' + dmy(day) + '.pdf';
+      Views._pdfReady(doc, name);
     }).catch(function (e) { I.toast(I.errText(e), true); })
       .then(function () { btn.disabled = false; btn.lastChild.textContent = old; });
   }
 
-  Views._roundPdf = function (jsPDF, d, floor, day) { return buildPdf(jsPDF, d, floor, day, null); };
+  /**
+   * 5.4: the PDF is made once on this device; then Open (the browser's or tablet's PDF viewer),
+   * Share (WhatsApp, Print, Drive … on tablets and phones) or Download. No extra server call.
+   */
+  Views._pdfReady = function (doc, name) {
+    var blob = doc.output('blob');
+    var url = URL.createObjectURL(blob);
+    var file = null;
+    try { file = new File([blob], name, { type: 'application/pdf' }); } catch (e) { file = null; }
+    var canShare = !!(file && navigator.canShare && navigator.canShare({ files: [file] }));
+    var kb = Math.max(1, Math.round(blob.size / 1024));
+    function download() {
+      var a = document.createElement('a');
+      a.href = url; a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+    }
+    var acts = [{ label: 'Open', onClick: function () { window.open(url, '_blank', 'noopener'); return false; } }];
+    if (canShare) acts.push({ label: 'Share', onClick: function () { navigator.share({ files: [file], title: name }).catch(function () {}); return false; } });
+    acts.push({ label: 'Download', primary: true, onClick: function () { download(); return true; } });
+    I.modal('PDF ready', h('div', null, h('p', null, I.icon('pdf', 18), ' ', h('b', null, name)), h('p', { class: 'small muted' }, (kb > 1024 ? (kb / 1024).toFixed(1) + ' MB' : kb + ' KB') +
+      ' · made on this device. Open to view or print' + (canShare ? ', Share to send it,' : ',') + ' or Download to keep it.')), acts);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 10 * 60000);
+  };
 
-  function buildPdf(jsPDF, d, floor, day, logo) {
+  Views._roundPdf = function (jsPDF, d, floor, day) { return buildPdf(jsPDF, d, floor ? [floor] : groups().map(function (g) { return g.name; }), day, null); };
+
+  function buildPdf(jsPDF, d, floors, day, logo) {
     var doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
     var W = 297, M = 10;
     var svc = d.config.services;
     var navy = [11, 31, 92];
+    var multi = floors.length > 1;
     // columns: Sr, Bed, Patient, services..., Bill, Remarks, Relative, Signature, Resolved
     var cols = [{ t: 'Sr', w: 8 }, { t: 'Bed', w: 14 }, { t: 'Patient name / IP No', w: 44 }];
     svc.forEach(function (s) { cols.push({ t: SHORT[s.k] || s.l, w: 14, svc: s.k }); });
     cols.push({ t: 'Bill explained', w: 15 }, { t: 'Remarks', w: 0 }, { t: 'Relative (relation)', w: 34 }, { t: 'Signature', w: 34 }, { t: 'Resolved', w: 20 });
     var fixed = cols.reduce(function (a, c) { return a + c.w; }, 0);
     cols.forEach(function (c) { if (!c.w) c.w = W - 2 * M - fixed; });
-    var rows = d.rows.filter(function (r) { return r.floor === floor || !floor; });
     var hin = textImage(d.config.confirmHi, 36);
     var page = 0, y = 0;
-    function header() {
-      page++;
-      if (page > 1) doc.addPage();
-      y = M;
+    function newPage() { page++; if (page > 1) doc.addPage(); y = M; }
+    function title(sub) {
       if (logo) { var lh = 12, lw = logo.w / logo.h * lh; doc.addImage(logo.url, 'PNG', M, y, lw, lh, 'logo', 'FAST'); }
       doc.setTextColor.apply(doc, navy);
       doc.setFont('helvetica', 'bold'); doc.setFontSize(16);
       doc.text('DAILY PATIENT FEEDBACK', W / 2, y + 6, { align: 'center' });
       doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
-      doc.text('Floor: ' + floor + '     Date: ' + dmy(day) + (S.boot.branch ? '     ' + S.boot.branch.name : ''), W / 2, y + 12, { align: 'center' });
+      doc.text(sub + '     Date: ' + dmy(day) + (S.boot.branch ? '     ' + S.boot.branch.name : ''), W / 2, y + 12, { align: 'center' });
       y += 17;
+    }
+    function header(floor) {
+      newPage();
+      title('Floor: ' + floor);
       doc.setFillColor.apply(doc, navy);
       doc.rect(M, y, W - 2 * M, 9, 'F');
       doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(8);
@@ -407,46 +444,91 @@
       else { doc.setDrawColor(192, 38, 45); doc.line(x - 2, yy - 2, x + 2, yy + 2); doc.line(x - 2, yy + 2, x + 2, yy - 2); }
       doc.setLineWidth(0.2); doc.setDrawColor(200, 206, 218);
     }
-    header();
-    var rowH = 15;
-    rows.forEach(function (r, i) {
-      var dd = r.data || {}, snap = dd.snap || {};
-      var remarks = r.k === 'round_skip' ? (dd.reason || 'No one in room') : (dd.remarks || (dd.bad && dd.bad.length ? '' : 'All OK'));
-      var remLines = doc.splitTextToSize(String(remarks || ''), cols[cols.length - 4].w - 3);
-      var hgt = Math.max(rowH, remLines.length * 3.4 + 4);
-      if (y + hgt > 210 - M - 22) header();
-      if (i % 2) { doc.setFillColor(243, 245, 249); doc.rect(M, y, W - 2 * M, hgt, 'F'); }
-      doc.setDrawColor(200, 206, 218); doc.setLineWidth(0.2);
-      var x = M;
-      cols.forEach(function (c) { doc.rect(x, y, c.w, hgt); x += c.w; });
-      x = M;
-      doc.setFontSize(8.5);
-      var mid = y + hgt / 2 + 1;
-      function cell(c, text, opts) { doc.text(text, opts && opts.left ? x + 1.5 : x + c.w / 2, opts && opts.top ? y + 4 : mid, { align: opts && opts.left ? 'left' : 'center' }); }
-      cols.forEach(function (c, ci) {
-        if (ci === 0) cell(c, String(i + 1));
-        else if (ci === 1) cell(c, String(snap.bed || ''));
-        else if (ci === 2) { doc.setFont('helvetica', 'bold'); doc.text(doc.splitTextToSize(String(r.name || snap.name || ''), c.w - 3), x + 1.5, y + 4.5); doc.setFont('helvetica', 'normal');
-          doc.setTextColor(90, 100, 120); doc.text(String(r.admn || ''), x + 1.5, y + hgt - 2.5); doc.setTextColor(20, 33, 61); }
-        else if (c.svc) { if (r.k !== 'round_skip' && dd.services) mark(x + c.w / 2, mid - 1, dd.services[c.svc] === 'ok'); }
-        else if (c.t === 'Bill explained') cell(c, r.k === 'round_skip' ? '' : String(dd.bill || ''));
-        else if (c.t === 'Remarks') { if (r.k === 'round_skip') doc.setTextColor(123, 134, 156); doc.text(remLines, x + 1.5, y + 4); doc.setTextColor(20, 33, 61); }
-        else if (c.t === 'Relative (relation)') { if (dd.signer) { doc.text(doc.splitTextToSize(dd.signer, c.w - 3), x + 1.5, y + 4.5); doc.setTextColor(90, 100, 120); doc.text('(' + (dd.relation || '') + ')', x + 1.5, y + hgt - 2.5); doc.setTextColor(20, 33, 61); } }
-        else if (c.t === 'Signature') { var sg = dd.sig && d.sigs[dd.sig]; if (sg) { try { doc.addImage('data:image/png;base64,' + sg, 'PNG', x + 1.5, y + (hgt - 10.3) / 2, 31, 10.3, 'sig' + dd.sig, 'FAST'); } catch (e) { /* bad picture: leave blank */ } } }
-        else if (c.t === 'Resolved') cell(c, dd.resolved ? dd.resolved : '');
-        x += c.w;
+    function confirmLines(rows) {
+      y = Math.max(y + 6, 210 - M - 20);
+      doc.setFontSize(9); doc.setTextColor(20, 33, 61);
+      doc.text('Each relative signed to confirm: "' + d.config.confirmEn + '"', M, y);
+      var hh = 4.6, hw = hin.w / hin.h * hh;
+      doc.addImage(hin.url, 'PNG', M, y + 1.5, hw, hh, 'hindi', 'FAST');
+      var staff = Array.from(new Set(rows.map(function (r) { return r.u; }))).join(', ');
+      doc.text('ICC staff: ' + staff, W - M, y, { align: 'right' });
+    }
+    // Summary page (all floors): floor by floor done, not in room, Not OK, resolved.
+    if (multi) {
+      newPage();
+      title('All floors');
+      var sc = [['Floor', 60], ['Feedback taken', 36], ['No one in room', 36], ['Positive', 30], ['Negative (Not OK)', 38], ['Resolved', 30]];
+      var tw = sc.reduce(function (a, c) { return a + c[1]; }, 0), x0 = (W - tw) / 2;
+      doc.setFillColor.apply(doc, navy); doc.rect(x0, y, tw, 9, 'F');
+      doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
+      var xx = x0;
+      sc.forEach(function (c) { doc.text(c[0], xx + c[1] / 2, y + 6, { align: 'center' }); xx += c[1]; });
+      y += 9;
+      doc.setFont('helvetica', 'normal'); doc.setTextColor(20, 33, 61); doc.setFontSize(10);
+      var tot = [0, 0, 0, 0, 0];
+      floors.forEach(function (f, i) {
+        var fr = d.rows.filter(function (r) { return r.floor === f; });
+        var done = fr.filter(function (r) { return r.k !== 'round_skip'; });
+        var vals = [done.length, fr.length - done.length, done.filter(function (r) { return r.st === 'Positive'; }).length,
+          done.filter(function (r) { return r.st === 'Negative'; }).length, done.filter(function (r) { return r.data && r.data.resolved === 'Yes'; }).length];
+        vals.forEach(function (v, j) { tot[j] += v; });
+        if (i % 2) { doc.setFillColor(243, 245, 249); doc.rect(x0, y, tw, 8, 'F'); }
+        xx = x0;
+        [f].concat(vals).forEach(function (v, j) {
+          if (j === 4 && v) doc.setTextColor(192, 38, 45);
+          doc.text(String(v), j === 0 ? xx + 3 : xx + sc[j][1] / 2, y + 5.5, { align: j === 0 ? 'left' : 'center' });
+          doc.setTextColor(20, 33, 61);
+          xx += sc[j][1];
+        });
+        y += 8;
       });
-      y += hgt;
+      doc.setFont('helvetica', 'bold');
+      doc.setDrawColor.apply(doc, navy); doc.line(x0, y, x0 + tw, y);
+      xx = x0;
+      ['Total'].concat(tot).forEach(function (v, j) { doc.text(String(v), j === 0 ? xx + 3 : xx + sc[j][1] / 2, y + 5.5, { align: j === 0 ? 'left' : 'center' }); xx += sc[j][1]; });
+      doc.setFont('helvetica', 'normal');
+      y += 12;
+      doc.setFontSize(9); doc.setTextColor(90, 100, 120);
+      doc.text('Each floor follows on its own page with the relatives\' signatures.', W / 2, y, { align: 'center' });
+    }
+    var rowH = 15;
+    floors.forEach(function (floor) {
+      var rows = d.rows.filter(function (r) { return r.floor === floor; });
+      if (multi && !rows.length) return;                       // all floors: skip a floor with no round entries
+      header(floor);
+      rows.forEach(function (r, i) {
+        var dd = r.data || {}, snap = dd.snap || {};
+        var remarks = r.k === 'round_skip' ? (dd.reason || 'No one in room') : (dd.remarks || (dd.bad && dd.bad.length ? '' : 'All OK'));
+        var remLines = doc.splitTextToSize(String(remarks || ''), cols[cols.length - 4].w - 3);
+        var hgt = Math.max(rowH, remLines.length * 3.4 + 4);
+        if (y + hgt > 210 - M - 22) header(floor);
+        if (i % 2) { doc.setFillColor(243, 245, 249); doc.rect(M, y, W - 2 * M, hgt, 'F'); }
+        doc.setDrawColor(200, 206, 218); doc.setLineWidth(0.2);
+        var x = M;
+        cols.forEach(function (c) { doc.rect(x, y, c.w, hgt); x += c.w; });
+        x = M;
+        doc.setFontSize(8.5);
+        var mid = y + hgt / 2 + 1;
+        function cell(c, text) { doc.text(text, x + c.w / 2, mid, { align: 'center' }); }
+        cols.forEach(function (c, ci) {
+          if (ci === 0) cell(c, String(i + 1));
+          else if (ci === 1) cell(c, String(snap.bed || ''));
+          else if (ci === 2) { doc.setFont('helvetica', 'bold'); doc.text(doc.splitTextToSize(String(r.name || snap.name || ''), c.w - 3), x + 1.5, y + 4.5); doc.setFont('helvetica', 'normal');
+            doc.setTextColor(90, 100, 120); doc.text(String(r.admn || ''), x + 1.5, y + hgt - 2.5); doc.setTextColor(20, 33, 61); }
+          else if (c.svc) { if (r.k !== 'round_skip' && dd.services) mark(x + c.w / 2, mid - 1, dd.services[c.svc] === 'ok'); }
+          else if (c.t === 'Bill explained') cell(c, r.k === 'round_skip' ? '' : String(dd.bill || ''));
+          else if (c.t === 'Remarks') { if (r.k === 'round_skip') doc.setTextColor(123, 134, 156); doc.text(remLines, x + 1.5, y + 4); doc.setTextColor(20, 33, 61); }
+          else if (c.t === 'Relative (relation)') { if (dd.signer) { doc.text(doc.splitTextToSize(dd.signer, c.w - 3), x + 1.5, y + 4.5); doc.setTextColor(90, 100, 120); doc.text('(' + (dd.relation || '') + ')', x + 1.5, y + hgt - 2.5); doc.setTextColor(20, 33, 61); } }
+          else if (c.t === 'Signature') { var sg = dd.sig && d.sigs[dd.sig]; if (sg) { try { doc.addImage('data:image/png;base64,' + sg, 'PNG', x + 1.5, y + (hgt - 10.3) / 2, 31, 10.3, 'sig' + dd.sig, 'FAST'); } catch (e) { /* bad picture: leave blank */ } } }
+          else if (c.t === 'Resolved') cell(c, dd.resolved ? dd.resolved : '');
+          x += c.w;
+        });
+        y += hgt;
+      });
+      if (!rows.length) { doc.setFontSize(10); doc.text('No round entries for this floor and day.', M, y + 8); y += 12; }
+      confirmLines(rows);
     });
-    if (!rows.length) { doc.setFontSize(10); doc.text('No round entries for this floor and day.', M, y + 8); y += 12; }
-    // confirmation lines and staff signature
-    y = Math.max(y + 6, 210 - M - 20);
-    doc.setFontSize(9); doc.setTextColor(20, 33, 61);
-    doc.text('Each relative signed to confirm: "' + d.config.confirmEn + '"', M, y);
-    var hh = 4.6, hw = hin.w / hin.h * hh;
-    doc.addImage(hin.url, 'PNG', M, y + 1.5, hw, hh, 'hindi', 'FAST');
-    var staff = Array.from(new Set(rows.map(function (r) { return r.u; }))).join(', ');
-    doc.text('ICC staff: ' + staff, W - M, y, { align: 'right' });
+    if (multi && !d.rows.length) { y += 10; doc.setFontSize(10); doc.text('No round entries on this day.', W / 2, y, { align: 'center' }); }
     var total = doc.getNumberOfPages();
     for (var pg = 1; pg <= total; pg++) {
       doc.setPage(pg); doc.setFontSize(7.5); doc.setTextColor(123, 134, 156);
@@ -459,7 +541,8 @@
 
   function downloadExcel(from, to, floor, btn) {
     btn.disabled = true;
-    I.Api.call('roundSheet', { from: from, to: to, floor: floor }).then(function (d) {
+    Promise.all([I.Api.call('roundSheet', { from: from, to: to, floor: floor }), I.loadLib('xlsx')]).then(function (all) {
+      var d = all[0];
       return window.XlsxExport.roundWorkbook(d, floor).then(function () { I.toast('Excel ready'); });
     }).catch(function (e) { I.toast(I.errText(e), true); }).then(function () { btn.disabled = false; });
   }

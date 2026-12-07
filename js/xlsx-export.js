@@ -437,17 +437,17 @@
   /** Daily Estimate Sheet: the old column order (Address1 + Address2 are one Address column). */
   X.buildEstimate = function (d) {
     var head = ['Admn No', 'Umr No', 'Admn Dt', 'Patient Name', 'Age', 'Gender', 'Floor Name', 'Ward Name', 'Actual category',
-      'Room Bed Name', 'Estimation', 'Net Bill', 'Deposit (Advance)', 'Admn Doctor', 'Referl', 'Patient Type', 'Contact No', 'Address'];
+      'Room Bed Name', 'Estimation', 'Pending', 'Net Bill', 'Deposit (Advance)', 'Admn Doctor', 'Referl', 'Patient Type', 'Contact No', 'Address'];
     var rows = [head];
     d.rows.forEach(function (r) {
       rows.push([r.admn_no, r.umr_no, r.admn_dt ? { t: 'n', v: serial(r.admn_dt), z: 'dd-mm-yyyy hh:mm' } : '', r.name, r.age, r.gender,
-        r.floor, r.ward, r.actual_category, r.room_bed, r.estimation,
+        r.floor, r.ward, r.actual_category, r.room_bed, r.estimation, r.pending ? 'Pending' : '',
         r.net_bill === '' ? '' : { t: 'n', v: Number(r.net_bill), z: '#,##,##0' },
         r.deposit === '' ? '' : { t: 'n', v: Number(r.deposit), z: '#,##,##0' },
         r.consultant, r.ref_doctor, r.organisation, r.mobile, r.address]);
     });
     var wb = window.XLSX.utils.book_new();
-    add(wb, 'Sheet1', sheet(rows, [12, 12, 16, 28, 7, 7, 12, 18, 16, 14, 26, 12, 14, 26, 26, 24, 13, 40]));
+    add(wb, 'Sheet1', sheet(rows, [12, 12, 16, 28, 7, 7, 12, 18, 16, 14, 26, 10, 12, 14, 26, 26, 24, 13, 40]));
     return wb;
   };
 

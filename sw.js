@@ -5,9 +5,11 @@
  * Bump CACHE when deploying a new version so devices pick up the new files.
  * The Excel styling and PDF libraries (js/vendor) are cached the first time they are used.
  */
-var CACHE = 'mahs-icc-v5.3.0';
-var SHELL = ['./', 'index.html', 'css/app.css', 'js/config.js', 'js/his-parse.js', 'js/core.js', 'js/views-main.js', 'js/guard.js', 'js/views-forms.js', 'js/views-complaints.js', 'js/xlsx-export.js', 'js/views-reports.js', 'js/views-sheets.js', 'js/views-er.js', 'js/views-round.js', 'js/views-feedback.js',
-  'js/views-settings.js', 'js/views-admin.js', 'js/app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'img/logo.png', 'img/mark.png'];
+var CACHE = 'mahs-icc-v5.4.0';
+// 5.4: the app is one shrunk file; Settings, the Excel builders and libraries are cached when first used
+// (SheetJS is fetched in the background at install, so reading HIS files works offline too).
+var SHELL = ['./', 'index.html', 'css/app.min.css', 'js/config.js', 'js/guard.js', 'js/app.min.js', 'js/more.min.js', 'js/xlsx-export.min.js',
+  'manifest.webmanifest', 'icons/icon-192.png', 'img/logo.png', 'img/mark.png'];
 var XLSX_URL = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
 
 self.addEventListener('install', function (e) {

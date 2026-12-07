@@ -97,7 +97,7 @@
         var rd = new FileReader();
         rd.onload = function () {
           var beds;
-          try { beds = window.HisParse.parseBeds(XLSX, new Uint8Array(rd.result)); } catch (e) { return I.toast(I.errText(e), true); }
+          try { beds = window.HisParse.parseBeds(window.XLSX, new Uint8Array(rd.result)); } catch (e) { return I.toast(I.errText(e), true); }
           I.Api.call('importBeds', { beds: beds, deactivateMissing: deact.checked }).then(function (r) {
             I.clear(msg).appendChild(h('div', { class: 'msg ok' }, 'Added ' + r.added + ', updated ' + r.updated + ', deactivated ' + r.deactivated +
               (r.duplicates.length ? '. Duplicate bed numbers ignored: ' + r.duplicates.join(', ') : '') + '.'));
@@ -105,7 +105,7 @@
             Views.settings(I.clear(document.getElementById('main')), 'beds');
           }).catch(function (e) { I.clear(msg).appendChild(h('div', { class: 'msg err' }, I.errText(e))); });
         };
-        rd.readAsArrayBuffer(f);
+        I.loadLib('xlsx').then(function () { rd.readAsArrayBuffer(f); }).catch(function (e) { I.toast(I.errText(e), true); });
       } }, 'Import')), msg));
 
     var closed = (st.closed_groups || []).slice();

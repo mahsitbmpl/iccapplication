@@ -263,11 +263,11 @@
     main.appendChild(out);
     main.appendChild(h('p', { class: 'small muted' }, 'The files hold patient names and phone numbers: keep them inside the hospital. Days already moved to History show the figures saved each night.'));
     function build(which, btn) {
-      if (!window.XLSX) { I.toast('The Excel library did not load. Check the internet connection and reload.', true); return; }
       btn.disabled = true;
       I.clear(out).appendChild(h('div', { class: 'muted' }, h('span', { class: 'spin' }), ' Collecting ' + month.value + '…'));
       var get = cache[month.value] ? Promise.resolve(cache[month.value]) : I.Api.call('exportMonth', { month: month.value });
-      get.then(function (d) {
+      Promise.all([get, I.loadLib('xlsx')]).then(function (all) {
+        var d = all[0];
         cache[month.value] = d;
         var wb = which === 'D' ? window.XlsxExport.buildD(d) : which === 'R' ? window.XlsxExport.buildR(d, S.boot.forms.forms) : window.XlsxExport.buildA(d);
         var branch = (S.profile.branches[S.branchId] || {}).name || '';

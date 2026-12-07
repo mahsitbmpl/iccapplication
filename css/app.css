@@ -589,3 +589,45 @@ label.check input { width: 18px; height: 18px; }
   .list li { min-height: 52px; }
   .navlist a { padding: 13px 12px; }
 }
+
+/* ---------- 5.4 ---------- */
+.floorchips .cnt { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--line-2); color: var(--ink-2); font-size: 12px; font-weight: 700; margin-left: 2px; }
+.floorchips .chip.on .cnt { background: rgba(255,255,255,.25); color: inherit; }
+.chip.small { padding: 4px 11px; font-size: 13px; min-height: 32px; }
+.ptgrid { margin-top: 8px; }
+.floors li.tap { cursor: pointer; border-radius: var(--r-md); }
+.floors li.tap:hover { background: #fafbfd; }
+.floors li.tap:focus-visible { outline: 2px solid var(--sky); outline-offset: 2px; }
+.cardnav { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.cardnav .backlink { margin: 0; }
+.bednav { display: inline-flex; align-items: center; gap: 8px; }
+.bednav .btn { min-width: 76px; text-decoration: none; }
+.recent { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 8px; }
+.recent .chip { text-decoration: none; }
+.pwwrap { position: relative; display: block; }
+.pwwrap input { padding-right: 46px; width: 100%; }
+.pweye { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 40px; height: 40px; border: 0; background: transparent; color: var(--ink-2); border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.pweye:hover { background: var(--line-2); }
+.pweye[aria-pressed="true"] { color: var(--navy); }
+.pendtick { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; font-size: 14px; color: var(--ink-2); border: 1px solid var(--line); border-radius: 999px; padding: 3px 12px 3px 8px; cursor: pointer; min-height: 34px; }
+.pendtick input { width: 18px; height: 18px; }
+.pendtick.on { background: var(--orange-soft); border-color: #f5c9b8; color: var(--orange-ink); }
+.esthis { flex: 1 1 auto; }
+.admcard summary { cursor: pointer; list-style: none; }
+.admcard summary::-webkit-details-marker { display: none; }
+.admcard summary::before { content: "▸ "; color: var(--muted); }
+.admcard[open] summary::before { content: "▾ "; }
+.admcard .pt-row { align-items: center; }
+.findbox { margin-bottom: 10px; }
+.findres:empty { display: none; }
+.findres li { cursor: pointer; }
+.timechips { margin-top: 6px; }
+.navcount { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--red); color: #fff; font-size: 11.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.bottomnav a { position: relative; }
+.bottomnav .navcount { position: absolute; top: 2px; left: 54%; margin: 0; height: 17px; min-width: 17px; font-size: 10.5px; }
+.pullhint { text-align: center; color: var(--ink-2); font-size: 13px; padding: 6px; margin: -8px 0 8px; background: var(--navy-soft); border-radius: var(--r-md); }
+#toast.withaction { pointer-events: auto; display: flex; align-items: center; gap: 12px; }
+.undobtn { background: transparent; border: 1px solid rgba(255,255,255,.6); color: #fff; border-radius: 8px; padding: 5px 12px; font-weight: 700; cursor: pointer; min-height: 34px; }
+.addbar .chip.add.top { padding: 9px 16px; font-size: 15px; font-weight: 650; background: var(--navy); color: #fff; border-color: var(--navy); }
+.lastsigner { margin-bottom: 8px; background: var(--olive-soft); border-color: #dcdcb4; color: var(--olive-ink); }
+html.bigtext .main, html.bigtext .sidenav, html.bigtext .topbar, html.bigtext .bottomnav { zoom: 1.13; }

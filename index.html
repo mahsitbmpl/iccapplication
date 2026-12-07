@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/app.min.css">
 </head>
 <body>
   <div id="app">
@@ -22,21 +22,8 @@
   <div id="modal-root"></div>
 
   <script src="js/config.js"></script>
-  <!-- SheetJS (Excel reader), pinned version. If the CDN is unreachable, a local copy in js/vendor/ is used. -->
-  <script id="xlsx-cdn" src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
-  <script src="js/his-parse.js"></script>
-  <script src="js/core.js"></script>
-  <script src="js/views-main.js"></script>
-  <script src="js/views-forms.js"></script>
-  <script src="js/views-complaints.js"></script>
-  <script src="js/xlsx-export.js"></script>
-  <script src="js/views-reports.js"></script>
-  <script src="js/views-sheets.js"></script>
-  <script src="js/views-er.js"></script>
-  <script src="js/views-round.js"></script>
-  <script src="js/views-feedback.js"></script>
-  <script src="js/views-settings.js"></script>
-  <script src="js/views-admin.js"></script>
-  <script src="js/app.js"></script>
+  <!-- 5.4: one shrunk file (built by tools/build.js from the files in js/). Settings and the Excel
+       and PDF libraries load only when they are needed. dev.html runs the same app from the source files. -->
+  <script src="js/app.min.js"></script>
 </body>
 </html>
