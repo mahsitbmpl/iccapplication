@@ -46,9 +46,11 @@
       var stay = mine.filter(function (o) { return o.status === 'IN'; });
       var chips = h('div', { class: 'unitchips' });
       if (gr.units && gr.units.length) {
-        gr.units.forEach(function (u) { chips.appendChild(h('span', { class: 'unitchip' }, u + ' ' + p2(stay.filter(function (o) { return o.unit === u; }).length))); });
+        // 5.5: each number opens its list
+        var openU = function (u) { return function (e) { e.stopPropagation(); Views._openPatients({ quick: 'inhouse', floor: gr.name, unit: u, title: gr.name + ' · ' + u }); }; };
+        gr.units.forEach(function (u) { chips.appendChild(h('button', { class: 'unitchip', onclick: openU(u) }, u + ' ' + p2(stay.filter(function (o) { return o.unit === u; }).length))); });
         var un = stay.filter(function (o) { return !o.unit || gr.units.indexOf(o.unit) < 0; }).length;
-        if (un) chips.appendChild(h('span', { class: 'unitchip un' }, 'Unassigned ' + p2(un)));
+        if (un) chips.appendChild(h('button', { class: 'unitchip un', onclick: openU('Unassigned') }, 'Unassigned ' + p2(un)));
       }
       var m = String(gr.name).match(/^(\d+)/);
       floors.appendChild(h('li', { class: 'tap', tabindex: 0, role: 'button', 'aria-label': 'Open ' + gr.name + ' patients',
@@ -57,8 +59,10 @@
         h('span', { class: 'plate' }, h('b', null, m ? m[1] : gr.name.slice(0, 3)), h('span', null, m ? 'floor' : '')),
         h('div', { class: 'floor-main' }, h('div', { class: 'stay' }, p2(stay.length), h('small', null, 'in-house · ' + gr.name)), chips),
         h('div', { class: 'floor-move' },
-          h('span', null, I.icon('admitted', 14), p2(mine.filter(function (o) { return o.admn_dt >= start; }).length) + ' in'),
-          h('span', null, I.icon('discharged', 14), p2(mine.filter(function (o) { return o.status === 'DISCHARGED' && o.dis_dt >= start; }).length) + ' out'))));
+          h('button', { class: 'mv', onclick: function (e) { e.stopPropagation(); Views._openPatients({ quick: 'adm', floor: gr.name, title: gr.name + ' · admitted today' }); } },
+            I.icon('admitted', 14), p2(mine.filter(function (o) { return o.admn_dt >= start; }).length) + ' in'),
+          h('button', { class: 'mv', onclick: function (e) { e.stopPropagation(); Views._openPatients({ quick: 'dis', floor: gr.name, title: gr.name + ' · discharged today' }); } },
+            I.icon('discharged', 14), p2(mine.filter(function (o) { return o.status === 'DISCHARGED' && o.dis_dt >= start; }).length) + ' out'))));
     });
     var left = h('div', null, h('div', { class: 'card' }, h('h2', null, 'Floors'), floors));
 
@@ -84,10 +88,11 @@
     var bars = h('ul', { class: 'bars' });
     cats.forEach(function (c, i) {
       if (c === 'Unassigned' && !counts[i]) return;
-      bars.appendChild(h('li', null, h('span', null, c), h('span', { class: 'track' }, h('span', { class: 'fill', style: 'display:block;width:' + Math.round(counts[i] / max * 100) + '%' })),
+      bars.appendChild(h('li', { class: 'tap', tabindex: 0, role: 'button', onclick: function () { Views._openPatients({ quick: 'adm', cat: c, title: c + ' · admitted today' }); } },
+        h('span', null, c), h('span', { class: 'track' }, h('span', { class: 'fill', style: 'display:block;width:' + Math.round(counts[i] / max * 100) + '%' })),
         h('span', { class: 'v' }, p2(counts[i]))));
     });
-    bars.appendChild(h('li', { class: 'total' }, h('span', null, 'Admission details'), h('span'), h('span', { class: 'v' }, p2(adm.length))));
+    bars.appendChild(h('li', { class: 'total tap', role: 'button', onclick: function () { I.go('patients/admitted'); } }, h('span', null, 'Admission details'), h('span'), h('span', { class: 'v' }, p2(adm.length))));
     right.appendChild(h('div', { class: 'card' }, h('h2', null, 'Admissions today by payment category'), bars));
     right.appendChild(h('p', { class: 'small' }, h('a', { href: '#/quality' }, 'Open the data-quality list'), '  ·  ',
       h('a', { href: '#', onclick: function (e) { e.preventDefault(); window.App.showChangePassword(false); } }, 'Change my password')));
@@ -180,8 +185,20 @@
   var QUICK = [
     ['inhouse', 'In-house'], ['admitted', 'Admitted today'], ['transferred', 'Transferred today'],
     ['discharged', 'Discharged today'], ['night', 'Night admissions (8 PM–8 AM)'], ['notin', 'Not in latest bed list'], ['repeat', 'Repeat admissions'],
-    ['temp', 'Waiting for HIS']
+    ['temp', 'Waiting for HIS'], ['range', 'Admitted from–to']
   ];
+  var IST_MS = 5.5 * 3600000;
+  function dayStartOf(d) { return Date.parse(d + 'T00:00:00Z') - IST_MS; }
+
+  /**
+   * 5.5: open the Patients list with a filter (from the Dashboard and Home).
+   * f: {quick: 'inhouse'|'adm'|'dis', from, to, floor, ddept, unit, cat, title}
+   */
+  Views._openPatients = function (f) {
+    sessionStorage.setItem('icc.pf', JSON.stringify(f || {}));
+    sessionStorage.removeItem('icc.q');
+    I.go('patients/list/' + Date.now().toString(36));
+  };
 
   Views.patients = function (main, arg) {
     var q = sessionStorage.getItem('icc.q') || '';
@@ -189,8 +206,19 @@
     var floorSel = sessionStorage.getItem('icc.pfloor') || '', unitSel = '';
     if (/^floor\//.test(arg || '')) { floorSel = arg.slice(6); arg = 'inhouse'; q = ''; sessionStorage.removeItem('icc.q'); }
     if (floorSel && !(S.boot.settings.report_groups || []).some(function (g) { return g.name === floorSel; })) floorSel = '';
+    // 5.5: a filter from the Dashboard / Home, and Admitted from–to.
+    var pf = null;
+    if (/^list\//.test(arg || '')) {
+      try { pf = JSON.parse(sessionStorage.getItem('icc.pf') || 'null'); } catch (e) { pf = null; }
+      arg = pf ? (pf.quick === 'adm' ? 'range' : pf.quick === 'dis' ? 'disrange' : 'inhouse') : 'inhouse';
+      floorSel = pf && pf.floor ? pf.floor : ''; q = '';
+    }
+    var rFrom = pf ? (pf.from || I.todayKey()) : (sessionStorage.getItem('icc.pfrom') || I.todayKey());
+    var rTo = pf ? (pf.to || pf.from || I.todayKey()) : (sessionStorage.getItem('icc.pto') || I.todayKey());
     var quick = arg || (q ? '' : 'inhouse');
     var pageSize = 50, shown = pageSize, deptFilter = '';
+    var rangeBox = h('div');
+    var pfBox = h('div');
     var input = h('input', { type: 'search', placeholder: 'Search by bed, name, IP no, UMR no or mobile', value: q, 'aria-label': 'Search patients' });
     var chips = h('div', { class: 'chips' });
     var listBox = h('div');
@@ -201,7 +229,36 @@
     var floorBar = h('div', { class: 'chips floorchips', role: 'group', 'aria-label': 'Floor' });
     var unitBar = h('div', { class: 'chips', role: 'group', 'aria-label': 'Unit' });
     var recentBox = h('div');
-    main.appendChild(h('div', { class: 'card' }, h('div', { class: 'searchbox' }, I.icon('search'), input), floorBar, unitBar, chips, recentBox, listBox, olderBox));
+    main.appendChild(h('div', { class: 'card' }, h('div', { class: 'searchbox' }, I.icon('search'), input), floorBar, unitBar, chips, rangeBox, pfBox, recentBox, listBox, olderBox));
+    function renderRange() {
+      I.clear(rangeBox);
+      if ((quick !== 'range' && quick !== 'disrange') || input.value.trim()) return;
+      var t = I.todayKey();
+      var f = h('input', { type: 'date', value: rFrom, max: t, 'aria-label': 'From' }), to = h('input', { type: 'date', value: rTo, max: t, 'aria-label': 'To' });
+      var go = function () {
+        if (f.value > to.value) { var x = f.value; f.value = to.value; to.value = x; }
+        rFrom = f.value; rTo = to.value; sessionStorage.setItem('icc.pfrom', rFrom); sessionStorage.setItem('icc.pto', rTo); shown = pageSize; render();
+      };
+      f.addEventListener('change', go); to.addEventListener('change', go);
+      rangeBox.appendChild(h('div', { class: 'toolbar wrap' }, h('span', { class: 'small' }, quick === 'disrange' ? 'Discharged' : 'Admitted'),
+        h('label', { class: 'f inline' }, h('span', null, 'From'), f), h('label', { class: 'f inline' }, h('span', null, 'To'), to),
+        h('span', { class: 'small muted' }, 'Patients of the last 30 days; older ones: search with "Include older records".')));
+    }
+    function renderPf() {
+      I.clear(pfBox);
+      if (!pf || !(pf.ddept || pf.unit || pf.cat || pf.title)) return;
+      pfBox.appendChild(h('div', { class: 'msg info filterbar' }, h('span', null, 'Showing: ' + (pf.title || [pf.floor, pf.ddept, pf.unit, pf.cat].filter(String).join(' · '))),
+        h('button', { class: 'btn small', onclick: function () { pf = null; sessionStorage.removeItem('icc.pf'); render(); } }, 'Clear')));
+    }
+    function pfFilter(list) {
+      if (!pf) return list;
+      return list.filter(function (o) {
+        if (pf.ddept && String(o.ddept || o.department || '') !== pf.ddept) return false;
+        if (pf.unit && (pf.unit === 'Unassigned' ? !!o.unit : o.unit !== pf.unit)) return false;
+        if (pf.cat && (o.payment_cat || 'Unassigned') !== pf.cat) return false;
+        return true;
+      });
+    }
     function renderFloors() {
       I.clear(floorBar); I.clear(unitBar);
       var inH = I.indexObjects().filter(function (o) { return o.status === 'IN'; });
@@ -232,7 +289,7 @@
       I.clear(chips);
       QUICK.forEach(function (c) {
         chips.appendChild(h('button', { class: 'chip' + (quick === c[0] && !input.value ? ' on' : ''), onclick: function () {
-          input.value = ''; sessionStorage.removeItem('icc.q'); quick = c[0]; shown = pageSize; render();
+          input.value = ''; sessionStorage.removeItem('icc.q'); quick = c[0]; pf = null; shown = pageSize; render();
         } }, c[1]));
       });
     }
@@ -248,18 +305,22 @@
         // admitted between 8 PM yesterday and 8 AM today (IST): the Night IPD feedback list
         night: function (o) { return o.admn_dt >= start - 4 * 3600000 && o.admn_dt < start + 8 * 3600000; },
         repeat: function (o) { return o.flags.indexOf('R') >= 0 && (!deptFilter || o.department === deptFilter); },
-        temp: function (o) { return o.status === 'IN' && o.flags.indexOf('M') >= 0; }
+        temp: function (o) { return o.status === 'IN' && o.flags.indexOf('M') >= 0; },
+        range: function (o) { return o.admn_dt >= dayStartOf(rFrom) && o.admn_dt < dayStartOf(rTo) + 86400000; },
+        disrange: function (o) { return o.status === 'DISCHARGED' && o.dis_dt >= dayStartOf(rFrom) && o.dis_dt < dayStartOf(rTo) + 86400000; }
       }[quick] || function () { return false; };
       return all.filter(f).sort(function (a, b) { return String(a.bed).localeCompare(String(b.bed), undefined, { numeric: true }); });
     }
     function render() {
       renderFloors();
       renderChips();
+      renderRange();
+      renderPf();
       I.clear(listBox); I.clear(olderBox); I.clear(recentBox);
       var qv = input.value.trim();
-      var list = floorFilter(qv ? I.searchIndex(qv) : quickList());
-      if (!qv && !floorSel) recentBox.appendChild(Views._recentBar());
-      if (!qv && floorSel && quick === 'inhouse') { floorTiles(list); return; }
+      var list = floorFilter(qv ? I.searchIndex(qv) : pfFilter(quickList()));
+      if (!qv && !floorSel && !pf) recentBox.appendChild(Views._recentBar());
+      if (!qv && floorSel && quick === 'inhouse' && !(pf && (pf.ddept || pf.unit || pf.cat))) { floorTiles(list); return; }
       if (!qv && quick === 'repeat') {
         var depts = {};
         I.indexObjects().forEach(function (o) { if (o.flags.indexOf('R') >= 0 && o.department) depts[o.department] = 1; });

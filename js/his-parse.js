@@ -245,6 +245,35 @@
     return null;
   }
 
-  var api = { parseHis: parseHis, parseBeds: parseBeds, parseTablet: parseTablet, parseTat: parseTat, parseExpenditure: parseExpenditure, toMs: toMs, detect: detect, extract: extract, readWorkbook: readWorkbook };
+  /**
+   * 5.5: Doctor Master (HIS export). Only the code, name, department, speciality and status are read;
+   * mobile, e-mail, PAN, bank and other columns are never read or sent.
+   */
+  function parseDoctorMaster(XLSX, data) {
+    var wb = XLSX.read(data, { type: 'array', sheetRows: MAX_ROWS, cellDates: false, dense: true, raw: true });
+    for (var s = 0; s < wb.SheetNames.length; s++) {
+      var aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[s]], { header: 1, raw: true, defval: '', blankrows: true });
+      for (var r = 0; r < Math.min(15, aoa.length); r++) {
+        var hk = (aoa[r] || []).map(key);
+        var cc = hk.indexOf('doctorcd'), cn = hk.indexOf('name'), cd = hk.indexOf('deptname');
+        if (cc < 0 || cn < 0 || cd < 0) continue;
+        var ct = hk.indexOf('title'), cs = hk.indexOf('specializationname'), cst = hk.indexOf('status'), ce = hk.indexOf('employeestatus');
+        var cell = function (row, c) { return c < 0 ? '' : String(row[c] === undefined ? '' : row[c]).trim(); };
+        var rows = [], emptyRun = 0;
+        for (var i = r + 1; i < aoa.length; i++) {
+          var row = aoa[i] || [];
+          if (row.every(blank)) { if (++emptyRun >= 3) break; continue; }
+          emptyRun = 0;
+          if (!cell(row, cc) || !cell(row, cn)) continue;
+          rows.push({ doc_cd: cell(row, cc), title: cell(row, ct), name: cell(row, cn), dept: cell(row, cd), specialization: cell(row, cs),
+            status: cell(row, cst), employee_status: cell(row, ce) });
+        }
+        return { rows: rows, sheetName: wb.SheetNames[s] };
+      }
+    }
+    return null;
+  }
+
+  var api = { parseDoctorMaster: parseDoctorMaster, parseHis: parseHis, parseBeds: parseBeds, parseTablet: parseTablet, parseTat: parseTat, parseExpenditure: parseExpenditure, toMs: toMs, detect: detect, extract: extract, readWorkbook: readWorkbook };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.HisParse = api;
 })(this);

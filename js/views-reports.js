@@ -11,9 +11,9 @@
   function pad(n) { n = Number(n) || 0; return n < 10 ? '0' + n : String(n); }
   function loading(box) { I.clear(box).appendChild(h('div', { class: 'muted' }, h('span', { class: 'spin' }), ' Loading…')); }
   function fail(box, e) { I.clear(box).appendChild(h('div', { class: 'msg err' }, I.errText(e))); }
-  function table(head, rows, cls) {
+  function table(head, rows, cls, clicks) {
     var tb = h('tbody');
-    rows.forEach(function (r) { tb.appendChild(h('tr', null, r.map(function (v, i) { return h(i ? 'td' : 'th', { scope: i ? null : 'row', class: typeof v === 'number' ? 'num' : '' }, v === undefined || v === null ? '' : String(v)); }))); });
+    rows.forEach(function (r, ri) { tb.appendChild(h('tr', clicks && clicks[ri] ? { class: 'click', tabindex: 0, onclick: clicks[ri], onkeydown: function (e) { if (e.key === 'Enter') clicks[ri](); } } : null, r.map(function (v, i) { return h(i ? 'td' : 'th', { scope: i ? null : 'row', class: typeof v === 'number' ? 'num' : '' }, v === undefined || v === null ? '' : String(v)); }))); });
     return h('div', { class: 'tablewrap' }, h('table', { class: 't ' + (cls || '') }, h('thead', null, h('tr', null, head.map(function (x) { return h('th', null, x); }))), tb));
   }
 
@@ -55,19 +55,24 @@
       if (r.missingSlots.length && r.day === today()) box.appendChild(h('div', { class: 'msg warn' }, 'HIS upload not done yet today: ' + r.missingSlots.join(' and ') + '.'));
       else if (r.missingSlots.length) box.appendChild(h('div', { class: 'msg warn' }, 'HIS upload missing on this day: ' + r.missingSlots.join(' and ') + '.'));
       if (r.partial) box.appendChild(h('div', { class: 'msg' }, 'This day was not saved and some of its patients are already in History: figures may be low.'));
-      var s = r.summary;
+      var s = r.summary, D = r.day;
+      var rec = function (kind) { return function () { Views._openRecords(kind, D, D); }; };
+      var pts = function (f) { return function () { Views._openPatients(Object.assign({ from: D, to: D }, f)); }; };
       box.appendChild(h('div', { class: 'tiles' },
-        tile('Admissions', r.admissions.total), tile('Bed occupancy', r.occupancy), tile('Staying now', r.stayTotal),
-        tile('Active feedback', s.active.total, s.active.neg ? s.active.neg + ' negative' : ''),
-        tile('Discharge calls', s.discharge.total, s.discharge.neg ? s.discharge.neg + ' negative' : ''),
-        tile('Tablet feedback', s.tablet.total, s.tablet.neg ? s.tablet.neg + ' negative' : '')));
+        tile('Admissions', r.admissions.total, '', pts({ quick: 'adm', title: 'Admitted on ' + dmy(D) })),
+        tile('Bed occupancy', r.occupancy, '', function () { I.go('patients/inhouse'); }),
+        tile('Staying now', r.stayTotal, '', function () { I.go('patients/inhouse'); }),
+        tile('Active feedback', s.active.total, s.active.neg ? s.active.neg + ' negative' : '', rec('active_feedback')),
+        tile('Discharge calls', s.discharge.total, s.discharge.neg ? s.discharge.neg + ' negative' : '', rec('discharge_call')),
+        tile('Tablet feedback', s.tablet.total, s.tablet.neg ? s.tablet.neg + ' negative' : '', function () { I.go('tablet'); })));
       // census
       var rows = r.groups.map(function (g) {
         var l = r.lines.groups[g.name] || {};
         return [g.name, l.cell, l.activity];
       });
       var ct = h('tbody');
-      rows.forEach(function (x) { ct.appendChild(h('tr', null, h('th', { scope: 'row' }, x[0]), h('td', { class: 'preline cen' }, x[1]), h('td', { class: 'act' }, x[2]))); });
+      rows.forEach(function (x) { ct.appendChild(h('tr', { class: 'click', onclick: function () { I.go('patients/floor/' + encodeURIComponent(x[0])); } },
+        h('th', { scope: 'row' }, x[0]), h('td', { class: 'preline cen' }, x[1]), h('td', { class: 'act' }, x[2]))); });
       box.appendChild(h('div', { class: 'card' }, h('div', { class: 'cardhead' }, h('h2', null, 'Bed Occupancy Report ', h('span', { class: 'count' }, pad(r.occupancy))),
         h('span', { class: 'small muted' }, 'Window ' + I.fmtDT(r.window.from) + ' → ' + I.fmtDT(r.window.to) + (r.final ? ' · final' : ' · so far'))),
         h('div', { class: 'tablewrap' }, h('table', { class: 't census' }, h('thead', null, h('tr', null, h('th', null, 'Floor'), h('th', null, 'Census'), h('th', null, 'Activity line'))), ct))));
@@ -75,25 +80,81 @@
       var cats = [['Cash', 'Cash'], ['Corporate Premium', 'Corporate Premium'], ['Corporate CGHS', 'Corporate CGHS', r.lines.cghsRemark], ['SOCH', 'SOCH'],
         ['TPA Admissions', 'TPA'], ['Yojana', 'Yojana', r.lines.yojanaRemark], ['Clinical Research', 'Clinical Research']];
       var left = h('div', { class: 'card' }, h('h2', null, 'Admission Details ', h('span', { class: 'count' }, pad(a.total))),
-        table(['Category', 'Count', 'Remark'], cats.map(function (c) { return [c[0], a.cats[c[1]], c[2] || '']; }).concat([['From EMR', a.er, '']])));
+        table(['Category', 'Count', 'Remark'], cats.map(function (c) { return [c[0], a.cats[c[1]], c[2] || '']; }).concat([['From EMR', a.er, '']]), '',
+          cats.map(function (c) { return pts({ quick: 'adm', cat: c[1], title: c[0] + ' · admitted on ' + dmy(D) }); }).concat([function () { I.go('er/ipd/all'); }])));
       var right = h('div', { class: 'card' }, h('h2', null, 'Feedback'),
         table(['', 'Total', 'Positive', 'Negative', 'Others'], [
           ['Active Feedback', s.active.total, s.active.pos, s.active.neg, ''], ['Discharge calls', s.discharge.total, s.discharge.pos, s.discharge.neg, s.discharge.others],
           ['Tablet Feedback', s.tablet.total, s.tablet.pos, s.tablet.neg, ''], ['Night IPD & OPD', s.night.total, s.night.pos, s.night.neg, s.night.others],
-          ['Google Reviews', s.google.total, s.google.pos, s.google.neg, '']]),
+          ['Google Reviews', s.google.total, s.google.pos, s.google.neg, '']], '',
+          [rec('active_feedback'), rec('discharge_call'), function () { I.go('tablet'); }, rec('night_ipd'), rec('google_review')]),
         h('h3', { class: 'small', style: 'margin:14px 0 4px' }, 'Other activity'),
         table(['', 'Count'], [['DAMA / DOR (avoidable)', s.dama.total + ' (' + s.dama.avoidable + ')'], ['LAMA (avoidable)', s.lama.total + ' (' + s.lama.avoidable + ')'],
           ['108 Ambulance', s.ambulance.total], ['Care Coach today / tomorrow', s.careCoach.today + ' / ' + s.careCoach.tomorrow], ['Wow Moment', s.wow],
           ['Video Feedback', s.video], ['Loyalty Card', s.loyalty], ['PCC', s.pcc], ['Homecare / Campaign / Success Story leads', s.homecare + ' / ' + s.campaign + ' / ' + s.success],
-          ['Complaints raised', s.complaints]]));
+          ['Complaints raised', s.complaints]], '',
+          [rec('dama_dor'), rec('lama'), rec('ambulance_108'), rec('care_coach'), rec('wow'), rec('video_feedback'), rec('loyalty'), rec('pcc'), rec('lead_homecare'), rec('complaint')]));
       box.appendChild(h('div', { class: 'cols' }, left, right));
+      box.appendChild(Views._deptByFloor());
     }
     day.addEventListener('change', function () { load(false); });
     load(false);
   }
 
-  function tile(label, n, sub) {
-    return h('div', { class: 'tile' }, h('div', { class: 'tn' }, String(n)), h('div', { class: 'tl' }, label), sub ? h('div', { class: 'ts' }, sub) : null);
+  /**
+   * 5.5: in-house patients now, department (or unit) by floor, worked out on the device from the patient list.
+   * Department = the consultant's department from the Doctor Master, else the HIS department. Tap a number for the patients.
+   */
+  Views._deptByFloor = function () {
+    var by = sessionStorage.getItem('icc.dbf') === 'unit' ? 'unit' : 'dept';
+    var wrap = h('details', { class: 'card dbf', open: sessionStorage.getItem('icc.dbfopen') === '1' ? 'open' : null });
+    wrap.addEventListener('toggle', function () { sessionStorage.setItem('icc.dbfopen', wrap.open ? '1' : ''); });
+    var body = h('div');
+    wrap.appendChild(h('summary', null, h('b', null, 'Department and unit count by floor'), h('span', { class: 'small muted' }, ' · in-house now · advanced details')));
+    wrap.appendChild(body);
+    function draw() {
+      I.clear(body);
+      var seg = h('div', { class: 'seg' });
+      [['dept', 'Department'], ['unit', 'Unit']].forEach(function (x) {
+        seg.appendChild(h('button', { class: x[0] === by ? 'on' : '', onclick: function () { by = x[0]; sessionStorage.setItem('icc.dbf', by); draw(); } }, x[1]));
+      });
+      body.appendChild(seg);
+      var inH = I.indexObjects().filter(function (o) { return o.status === 'IN'; });
+      var floors = (S.boot.settings.report_groups || []).map(function (g) { return g.name; });
+      if (inH.some(function (o) { return floors.indexOf(o.group) < 0; })) floors.push('');
+      var keyOf = function (o) { return by === 'dept' ? String(o.ddept || o.department || '') || 'Not known' : o.unit || 'Unassigned'; };
+      var m = {}, tot = {};
+      inH.forEach(function (o) {
+        var k = keyOf(o), f = floors.indexOf(o.group) >= 0 ? o.group : '';
+        m[k] = m[k] || {}; m[k][f] = (m[k][f] || 0) + 1; tot[k] = (tot[k] || 0) + 1;
+      });
+      var keys = Object.keys(m).sort(function (a, b) { return tot[b] - tot[a] || (a < b ? -1 : 1); });
+      if (!keys.length) { body.appendChild(h('p', { class: 'muted' }, 'No in-house patients.')); return; }
+      var open = function (k, f) {
+        var o = { quick: 'inhouse', floor: f || '', title: [f || 'All floors', k].join(' · ') };
+        if (by === 'dept') o.ddept = k === 'Not known' ? '' : k; else o.unit = k;
+        return function () { Views._openPatients(o); };
+      };
+      var thead = h('tr', null, h('th', null, by === 'dept' ? 'Department' : 'Unit'), floors.map(function (f) { return h('th', { class: 'num' }, f || 'No floor'); }), h('th', { class: 'num' }, 'Total'));
+      var tb = h('tbody');
+      keys.forEach(function (k) {
+        tb.appendChild(h('tr', null, h('th', { scope: 'row' }, k), floors.map(function (f) {
+          var n = m[k][f] || 0;
+          return h('td', { class: 'num' }, n ? h('button', { class: 'cellbtn', onclick: open(k, f) }, String(n)) : h('span', { class: 'muted' }, '·'));
+        }), h('td', { class: 'num' }, h('button', { class: 'cellbtn b', onclick: open(k, '') }, String(tot[k])))));
+      });
+      tb.appendChild(h('tr', { class: 'total' }, h('th', { scope: 'row' }, 'Total'), floors.map(function (f) {
+        return h('td', { class: 'num' }, String(inH.filter(function (o) { return (floors.indexOf(o.group) >= 0 ? o.group : '') === f; }).length));
+      }), h('td', { class: 'num' }, String(inH.length))));
+      body.appendChild(h('div', { class: 'tablewrap' }, h('table', { class: 't dbftable' }, h('thead', null, thead), tb)));
+      if (by === 'dept') body.appendChild(h('p', { class: 'small muted' }, 'Department of the consultant from the Doctor Master (Settings → Doctors); without it, the HIS department.'));
+    }
+    draw();
+    return wrap;
+  };
+
+  function tile(label, n, sub, onClick) {
+    return h(onClick ? 'button' : 'div', { class: 'tile' + (onClick ? ' tap' : ''), onclick: onClick || null }, h('div', { class: 'tn' }, String(n)), h('div', { class: 'tl' }, label), sub ? h('div', { class: 'ts' }, sub) : null);
   }
 
   function monthView(main, box) {
@@ -109,15 +170,23 @@
     function draw(m) {
       I.clear(box);
       var x = m.dashboard, w = function (t) { return (x.wowTypes || {})[t] || 0; };
+      var mf = month.value + '-01', mt = month.value === today().slice(0, 7) ? today() : new Date(Date.UTC(+month.value.slice(0, 4), +month.value.slice(5, 7), 0)).toISOString().slice(0, 10);
+      var rec = function (kind) { return function () { Views._openRecords(kind, mf, mt); }; };
       var dash = h('div', { class: 'card' }, h('h2', null, 'ICC Dashboard'), table(['Measuring component', 'Count'], [
         ['Google Reviews', x.google], ['PCC', x.pcc], ['Wow Moments', x.wow], ['   (a) New Born Celebration', w('New Born Celebration')],
         ['   (b) Birthday Celebration', w('Birthday Celebration')], ['   (c) Wedding Anniversary Celebration', w('Wedding Anniversary Celebration')],
         ['   (d) Critical Surgeries when gets Successful', w('Critical Surgeries when gets Successful')], ['   (e) Last Chemo Celebration', w('Last Chemo Celebration')],
         ['Loyalty cards distributed', x.loyalty], ['Social media counts (video feedback)', x.video], ['Homecare Conversion', x.homecare],
-        ['Campaign Conversion', x.campaign], ['Training by FM', x.training], ['DAMA', x.dama], ['DOR', x.dor], ['Any special activity', x.special]]));
+        ['Campaign Conversion', x.campaign], ['Training by FM', x.training], ['DAMA', x.dama], ['DOR', x.dor], ['Any special activity', x.special]], '',
+        [rec('google_review'), rec('pcc'), rec('wow'), rec('wow'), rec('wow'), rec('wow'), rec('wow'), rec('wow'), rec('loyalty'), rec('video_feedback'), rec('lead_homecare'),
+          rec('lead_campaign'), rec('training'), rec('dama_dor'), rec('dama_dor'), rec('special_activity')]));
       var ft = m.feedbackTotals, all = m.feedbackAll;
+      var FT_KIND = { 'Active Feedback': 'active_feedback', 'Google reviews': 'google_review', 'Discharge Feedbacks': 'discharge_call',
+        'Night IP Feedbacks': 'night_ipd', 'Night OP Feedbacks': 'night_opd' };
       var fb = h('div', { class: 'card' }, h('h2', null, 'Total feedback'), table(['Type of feedback', 'Total', 'Positive', 'Negative', 'Others'],
-        Object.keys(ft).map(function (k) { return [k, ft[k].total, ft[k].pos, ft[k].neg, ft[k].others]; }).concat([['Total Feedback', all.total, all.pos, all.neg, all.others]])));
+        Object.keys(ft).map(function (k) { return [k, ft[k].total, ft[k].pos, ft[k].neg, ft[k].others]; }).concat([['Total Feedback', all.total, all.pos, all.neg, all.others]]), '',
+        Object.keys(ft).map(function (k) { return FT_KIND[k] ? rec(FT_KIND[k]) : /tablet/i.test(k) ? function () { I.go('tablet'); } : function () { I.go('feedback'); }; })
+          .concat([function () { I.go('feedback'); }])));
       box.appendChild(h('div', { class: 'cols' }, dash, fb));
       var max = m.departments.reduce(function (n, d) { return Math.max(n, d.total); }, 1);
       var dep = h('div', { class: 'card' }, h('h2', null, 'Negative feedback by department'),

@@ -5,7 +5,7 @@
  * Bump CACHE when deploying a new version so devices pick up the new files.
  * The Excel styling and PDF libraries (js/vendor) are cached the first time they are used.
  */
-var CACHE = 'mahs-icc-v5.4.0';
+var CACHE = 'mahs-icc-v5.5.0';
 // 5.4: the app is one shrunk file; Settings, the Excel builders and libraries are cached when first used
 // (SheetJS is fetched in the background at install, so reading HIS files works offline too).
 var SHELL = ['./', 'index.html', 'css/app.min.css', 'js/config.js', 'js/guard.js', 'js/app.min.js', 'js/more.min.js', 'js/xlsx-export.min.js',

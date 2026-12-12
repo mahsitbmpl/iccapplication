@@ -329,55 +329,148 @@
     load();
   }
 
-  /* ---------- Doctors ---------- */
-  function tabDoctors(box, d0) {
-    var listBox = h('div', null, h('span', { class: 'spin' }));
-    var unitList = (d0 && d0.settings && d0.settings.units) || S.boot.settings.units || [];
-    box.appendChild(h('div', { class: 'card' }, h('h2', null, 'Doctor master'),
-      h('p', { class: 'small muted' }, 'Learned from HIS. "Dr.X", "DrX" and "X" are already treated as one. Merge two spellings of the same doctor: future uploads use the kept name.'),
-      h('p', { class: 'small muted' }, 'Unit: a patient admitted under the doctor goes to this unit (for example 6th floor Cardiac or Chemo). The unit can still be changed on the patient card. Units are listed under Report groups & units.'),
-      listBox));
+  /* ---------- Doctors (5.5: Doctor Master upload, department -> unit rules) ---------- */
+  function tabDoctors(box) {
+    var top = h('div', null, h('span', { class: 'spin' }));
+    box.appendChild(top);
+    var file = h('input', { type: 'file', accept: '.xlsx,.xls,.csv', style: 'display:none', 'aria-label': 'Doctor Master file' });
+    file.addEventListener('change', function () {
+      var f = file.files[0];
+      file.value = '';
+      if (!f) return;
+      I.toast('Reading ' + f.name + '…');
+      I.loadLib('xlsx').then(function () { return f.arrayBuffer(); }).then(function (buf) {
+        var r = window.HisParse.parseDoctorMaster(window.XLSX, new Uint8Array(buf));
+        if (!r || !r.rows.length) throw new Error('This is not a Doctor Master file (columns "Doctor Cd", "Name" and "Dept Name" are needed).');
+        return I.Api.call('uploadDoctorMaster', { rows: r.rows, file: f.name });
+      }).then(function (res) {
+        I.toast(res.doctors + ' doctors · ' + res.added + ' new · ' + res.linked + ' HIS names matched' + (res.patientsUpdated ? ' · ' + res.patientsUpdated + ' in-house patient unit(s) updated' : ''));
+        S._lists = null;
+        if (res.patientsUpdated) window.App.dataChanged();
+        load();
+      }).catch(function (e) { I.toast(I.errText(e), true); });
+    });
     function load() {
-      I.Api.call('listDoctors').then(function (docs) {
-        I.clear(listBox);
-        var active = docs.filter(function (d) { return !d.merged_into; }).sort(function (a, b) { return a.display_name.localeCompare(b.display_name); });
-        var from = h('select'), into = h('select');
-        active.forEach(function (d) { from.appendChild(h('option', { value: d.doc_key }, d.display_name)); into.appendChild(h('option', { value: d.doc_key }, d.display_name)); });
-        listBox.appendChild(h('div', { class: 'card', style: 'background:#fafbfc' }, h('b', null, 'Merge'),
-          h('div', { class: 'grid k2' }, h('label', { class: 'f' }, h('span', null, 'This spelling…'), from), h('label', { class: 'f' }, h('span', null, '…is the same doctor as'), into)),
-          h('button', { class: 'btn primary small', onclick: function () {
-            if (from.value === into.value) return I.toast('Pick two different names', true);
-            I.Api.call('mergeDoctors', { from_key: from.value, into_key: into.value }).then(function () { I.toast('Merged'); S._lists = null; load(); }).catch(function (e) { I.toast(I.errText(e), true); });
-          } }, 'Merge')));
-        var filt = h('input', { type: 'search', placeholder: 'Find a doctor', 'aria-label': 'Find a doctor' });
-        listBox.appendChild(h('div', { class: 'searchbox' }, I.icon('search'), filt));
-        var t = h('table', { class: 't' }, h('tr', null, h('th', null, 'Name shown'), h('th', null, 'Unit'), h('th', null, 'Also known as'), h('th', null, 'First seen'), h('th')));
-        active.forEach(function (d) {
-          var nm = h('input', { type: 'text', value: d.display_name, 'aria-label': 'Name shown' });
-          var un = h('select', { 'aria-label': 'Unit of ' + d.display_name }, h('option', { value: '' }, '(no unit)'));
-          unitList.forEach(function (u) { un.appendChild(h('option', { value: u, selected: u === d.department ? 'selected' : null }, u)); });
-          if (d.department && unitList.indexOf(d.department) < 0) un.appendChild(h('option', { value: d.department, selected: 'selected' }, d.department + ' (not in unit list)'));
-          var tr = h('tr', { 'data-q': (d.display_name + ' ' + (d.aliases || '') + ' ' + (d.department || '')).toLowerCase() }, h('td', null, nm), h('td', null, un),
-            h('td', { class: 'small' }, String(d.aliases || '').split('|').filter(String).join(', ')),
-            h('td', { class: 'small' }, I.fmtD(d.first_seen)),
-            h('td', null, h('button', { class: 'btn small', onclick: function () {
-              I.Api.call('saveDoctor', { doctor: { doc_key: d.doc_key, display_name: nm.value, unit: un.value } }).then(function (r) {
-                d.department = un.value;
-                I.toast('Saved' + (r.patientsUpdated ? ' · ' + r.patientsUpdated + ' in-house patient(s) moved to ' + (un.value || 'no unit') : ''));
-                S._lists = null;
-                if (r.patientsUpdated) window.App.dataChanged();
-              }).catch(function (e) { I.toast(I.errText(e), true); });
-            } }, 'Save')));
-          t.appendChild(tr);
+      I.Api.call('doctorMaster').then(draw).catch(function (e) { I.clear(top).appendChild(h('div', { class: 'msg err' }, I.errText(e))); });
+    }
+    function after(r, what) {
+      I.toast(what + (r.patientsUpdated ? ' · ' + r.patientsUpdated + ' in-house patient unit(s) updated' : ''));
+      S._lists = null;
+      if (r.patientsUpdated) window.App.dataChanged();
+      load();
+    }
+    function draw(d) {
+      I.clear(top);
+      var canEdit = I.can('manage_lists');
+      // 1. Upload
+      top.appendChild(h('div', { class: 'card' }, h('h2', null, 'Doctor Master'),
+        h('p', { class: 'small muted' }, 'Upload the Doctor Master exported from HIS. Only the doctor code, name, department, speciality and status are read; mobile, e-mail and other details are not taken. Uploading again updates the list; nothing is deleted.'),
+        h('p', { class: 'small' }, d.masters.length ? d.masters.length + ' doctors · last upload ' + d.uploadedAt : 'Not uploaded yet: units come from the HIS department of the patient.'),
+        canEdit ? h('button', { class: 'btn primary', onclick: function () { file.click(); } }, I.icon('upload', 16), d.masters.length ? 'Upload again' : 'Upload Doctor Master') : null, file));
+
+      // 2. Department -> unit rules
+      var rulesBox = h('div');
+      var rules = d.rules.map(function (r) { return { has: r.has, unit: r.unit }; });
+      var unitSel = function (val, label) {
+        var sel = h('select', { 'aria-label': label });
+        d.units.forEach(function (u) { sel.appendChild(h('option', { value: u, selected: u === val ? 'selected' : null }, u)); });
+        return sel;
+      };
+      var defSel = unitSel(d.unitDefault, 'Unit for all other departments');
+      function drawRules() {
+        I.clear(rulesBox);
+        var t = h('table', { class: 't' }, h('tr', null, h('th', null, 'If the department has'), h('th', null, 'Unit'), h('th')));
+        rules.forEach(function (r, i) {
+          var tx = h('input', { type: 'text', value: r.has, 'aria-label': 'Department words' });
+          tx.addEventListener('input', function () { r.has = tx.value; });
+          var us = unitSel(r.unit, 'Unit');
+          us.addEventListener('change', function () { r.unit = us.value; });
+          t.appendChild(h('tr', null, h('td', null, tx), h('td', null, us),
+            h('td', null, h('button', { class: 'btn small', 'aria-label': 'Remove rule', onclick: function () { rules.splice(i, 1); drawRules(); } }, '✕'))));
+        });
+        rulesBox.appendChild(h('div', { class: 'tablewrap' }, t));
+      }
+      drawRules();
+      top.appendChild(h('div', { class: 'card' }, h('h2', null, 'Department → unit'),
+        h('p', { class: 'small muted' }, 'Checked from the top; the first match wins (so keep Onco Surgery above Onco). A unit changed on a patient card is always kept.'),
+        rulesBox,
+        canEdit ? h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: function () { rules.push({ has: '', unit: d.units[0] || '' }); drawRules(); } }, '+ Rule')) : null,
+        h('label', { class: 'f inline' }, h('span', null, 'All other departments'), defSel),
+        canEdit ? h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: function () {
+          I.Api.call('saveUnitRules', { rules: rules, unit_default: defSel.value }).then(function (r) { after(r, 'Rules saved'); }).catch(function (e) { I.toast(I.errText(e), true); });
+        } }, 'Save rules')) : null));
+
+      // 3. HIS names not matched
+      if (d.masters.length) {
+        var opts = [h('option', { value: '' }, '(not linked: unit from HIS department)')].concat(d.masters.map(function (m) { return h('option', { value: m.cd }, m.name + ' · ' + m.dept); }));
+        var ul = h('div', { class: 'tablewrap' });
+        var t2 = h('table', { class: 't' }, h('tr', null, h('th', null, 'Name in HIS'), h('th', null, 'Same doctor in the master'), h('th')));
+        d.unlinked.forEach(function (x) {
+          var sel = h('select', { 'aria-label': 'Master doctor for ' + x.name }, opts.map(function (o) { return o.cloneNode(true); }));
+          t2.appendChild(h('tr', null, h('td', null, x.name), h('td', null, sel), h('td', null, canEdit ? h('button', { class: 'btn small', onclick: function () {
+            if (!sel.value) return I.toast('Choose the doctor first', true);
+            I.Api.call('linkDoctor', { doc_key: x.key, master_cd: sel.value }).then(function (r) { after(r, 'Linked'); }).catch(function (e) { I.toast(I.errText(e), true); });
+          } }, 'Link') : null)));
+        });
+        ul.appendChild(t2);
+        top.appendChild(h('details', { class: 'card', open: d.unlinked.length ? 'open' : null }, h('summary', null, h('b', null, 'HIS names not matched (' + d.unlinked.length + ')')),
+          h('p', { class: 'small muted' }, 'Matched by full name, then first + last name. Pick the doctor for the rest.'), d.unlinked.length ? ul : h('p', { class: 'muted' }, 'All matched.')));
+
+        // 4. Master list
+        var filt = h('input', { type: 'search', placeholder: 'Find a doctor or department', 'aria-label': 'Find a doctor' });
+        var t3 = h('table', { class: 't' }, h('tr', null, h('th', null, 'Code'), h('th', null, 'Doctor'), h('th', null, 'Department'), h('th', null, 'Unit'), h('th', null, 'Name in HIS')));
+        d.masters.forEach(function (m) {
+          t3.appendChild(h('tr', { 'data-q': (m.cd + ' ' + m.name + ' ' + m.dept + ' ' + m.unit + ' ' + m.his.map(function (x) { return x.name; }).join(' ')).toLowerCase() },
+            h('td', { class: 'small' }, m.cd), h('td', null, m.name, m.status && m.status !== 'A' ? h('span', { class: 'small muted' }, ' (' + m.status + ')') : null),
+            h('td', null, m.dept), h('td', null, h('span', { class: 'badge grey' }, m.unit)),
+            h('td', { class: 'small' }, m.his.map(function (x) {
+              return h('span', { class: 'hisname' }, x.name, canEdit ? h('button', { class: 'linkx', title: 'Unlink', 'aria-label': 'Unlink ' + x.name, onclick: function () {
+                I.Api.call('linkDoctor', { doc_key: x.key, master_cd: '' }).then(function (r) { after(r, 'Unlinked'); }).catch(function (e) { I.toast(I.errText(e), true); });
+              } }, '✕') : null);
+            }))));
         });
         filt.addEventListener('input', function () {
           var w = filt.value.trim().toLowerCase();
-          t.querySelectorAll('tr[data-q]').forEach(function (tr) { tr.style.display = !w || tr.getAttribute('data-q').indexOf(w) >= 0 ? '' : 'none'; });
+          t3.querySelectorAll('tr[data-q]').forEach(function (tr) { tr.style.display = !w || tr.getAttribute('data-q').indexOf(w) >= 0 ? '' : 'none'; });
         });
-        listBox.appendChild(h('div', { class: 'tablewrap' }, t));
-      }).catch(function (e) { I.clear(listBox).appendChild(h('div', { class: 'msg err' }, I.errText(e))); });
+        top.appendChild(h('div', { class: 'card' }, h('h2', null, 'Doctors in the master'), h('div', { class: 'searchbox' }, I.icon('search'), filt), h('div', { class: 'tablewrap' }, t3)));
+      }
+
+      // 5. HIS spellings (merge, name shown)
+      var mergeBox = h('div');
+      var det = h('details', { class: 'card' }, h('summary', null, h('b', null, 'HIS spellings: merge and name shown')), mergeBox);
+      det.addEventListener('toggle', function () { if (det.open && !mergeBox.firstChild) spellings(mergeBox); });
+      top.appendChild(det);
     }
     load();
+  }
+
+  /** HIS doctor spellings: merge two, change the name shown (units now come from the Doctor Master). */
+  function spellings(listBox) {
+    listBox.appendChild(h('span', { class: 'spin' }));
+    I.Api.call('listDoctors').then(function (docs) {
+      I.clear(listBox);
+      var active = docs.filter(function (d) { return !d.merged_into; }).sort(function (a, b) { return a.display_name.localeCompare(b.display_name); });
+      var from = h('select'), into = h('select');
+      active.forEach(function (d) { from.appendChild(h('option', { value: d.doc_key }, d.display_name)); into.appendChild(h('option', { value: d.doc_key }, d.display_name)); });
+      listBox.appendChild(h('p', { class: 'small muted' }, '"Dr.X", "DrX" and "X" are already treated as one. Merge two spellings of the same doctor: future uploads use the kept name.'));
+      listBox.appendChild(h('div', { class: 'card', style: 'background:#fafbfc' }, h('b', null, 'Merge'),
+        h('div', { class: 'grid k2' }, h('label', { class: 'f' }, h('span', null, 'This spelling…'), from), h('label', { class: 'f' }, h('span', null, '…is the same doctor as'), into)),
+        h('button', { class: 'btn primary small', onclick: function () {
+          if (from.value === into.value) return I.toast('Pick two different names', true);
+          I.Api.call('mergeDoctors', { from_key: from.value, into_key: into.value }).then(function () { I.toast('Merged'); S._lists = null; I.clear(listBox); spellings(listBox); }).catch(function (e) { I.toast(I.errText(e), true); });
+        } }, 'Merge')));
+      var t = h('table', { class: 't' }, h('tr', null, h('th', null, 'Name shown'), h('th', null, 'Also known as'), h('th', null, 'First seen'), h('th')));
+      active.forEach(function (d) {
+        var nm = h('input', { type: 'text', value: d.display_name, 'aria-label': 'Name shown' });
+        t.appendChild(h('tr', null, h('td', null, nm), h('td', { class: 'small' }, String(d.aliases || '').split('|').filter(String).join(', ')),
+          h('td', { class: 'small' }, I.fmtD(d.first_seen)),
+          h('td', null, h('button', { class: 'btn small', onclick: function () {
+            I.Api.call('saveDoctor', { doctor: { doc_key: d.doc_key, display_name: nm.value } }).then(function () { I.toast('Saved'); S._lists = null; }).catch(function (e) { I.toast(I.errText(e), true); });
+          } }, 'Save'))));
+      });
+      listBox.appendChild(h('div', { class: 'tablewrap' }, t));
+    }).catch(function (e) { I.clear(listBox).appendChild(h('div', { class: 'msg err' }, I.errText(e))); });
   }
 
   /* ---------- Column mapping ---------- */

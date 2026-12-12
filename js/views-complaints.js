@@ -74,10 +74,26 @@
     var tabs = h('div', { class: 'tabs' });
     var box = h('div');
     main.appendChild(warn);
-    main.appendChild(h('div', { class: 'card' }, h('div', { class: 'toolbar' }, q, deptF, floorF), tabs, box));
+    // 5.5: From–To (complaints raised on those days, any status); empty = open ones and closed in the last 30 days.
+    var rg = {};
+    try { rg = JSON.parse(sessionStorage.getItem('icc.cmprange') || '{}'); } catch (e) { rg = {}; }
+    var cFrom = h('input', { type: 'date', value: rg.from || '', max: I.todayKey(), 'aria-label': 'Raised from' });
+    var cTo = h('input', { type: 'date', value: rg.to || '', max: I.todayKey(), 'aria-label': 'Raised to' });
+    var cClear = h('button', { class: 'btn small', onclick: function () { cFrom.value = ''; cTo.value = ''; onRange(); } }, 'Clear dates');
+    function onRange() {
+      if (cFrom.value && !cTo.value) cTo.value = I.todayKey();
+      if (cTo.value && !cFrom.value) cFrom.value = cTo.value;
+      if (cFrom.value > cTo.value) { var x = cFrom.value; cFrom.value = cTo.value; cTo.value = x; }
+      sessionStorage.setItem('icc.cmprange', JSON.stringify({ from: cFrom.value, to: cTo.value }));
+      I.clear(box).appendChild(h('div', { class: 'muted' }, h('span', { class: 'spin' }), ' Loading…'));
+      load();
+    }
+    cFrom.addEventListener('change', onRange); cTo.addEventListener('change', onRange);
+    main.appendChild(h('div', { class: 'card' }, h('div', { class: 'toolbar wrap' }, q, deptF, floorF,
+      h('label', { class: 'f inline' }, h('span', null, 'Raised from'), cFrom), h('label', { class: 'f inline' }, h('span', null, 'To'), cTo), cClear), tabs, box));
     var data = null;
     function load() {
-      I.swr('complaintBoard', {}, function (d) { data = d; draw(); })
+      I.swr('complaintBoard', cFrom.value ? { from: cFrom.value, to: cTo.value || cFrom.value } : {}, function (d) { data = d; draw(); })
         .catch(function (e) { I.clear(box).appendChild(h('div', { class: 'msg err' }, I.errText(e))); });
     }
     function draw() {
@@ -96,7 +112,8 @@
         closed: f.filter(function (c) { return c.status === 'closed'; })
       };
       var sub = document.getElementById('cmpsub');
-      if (sub) sub.textContent = groups.hod.length + ' with HOD · ' + groups.check.length + ' with the HOD\'s action, to check and close · ' + groups.closed.length + ' closed in the last 30 days';
+      if (sub) sub.textContent = groups.hod.length + ' with HOD · ' + groups.check.length + ' with the HOD\'s action, to check and close · ' + groups.closed.length +
+        (cFrom.value ? ' closed · raised ' + cFrom.value.split('-').reverse().join('-') + ' to ' + (cTo.value || cFrom.value).split('-').reverse().join('-') : ' closed in the last 30 days');
       I.clear(warn);
       var waiting = list.filter(function (c) { return c.status === 'waiting'; });
       if (waiting.length) warn.appendChild(h('div', { class: 'msg warn' }, waiting.length + ' complaint(s) not sent: no HOD email for ' +

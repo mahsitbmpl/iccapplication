@@ -12,6 +12,8 @@
    * Discharge calls keeps its own section (Reception works there). Upload sits on Home and in the top bar.
    */
   var FEEDBACK_PERMS = ['active_feedback', 'google_reviews', 'raise_complaints', 'close_complaints', 'view_dashboard'];
+  var RECORD_PERMS = FEEDBACK_PERMS.concat(['discharge_calls', 'dama_dor_lama', 'inventory_training', 'leads', 'night_ipd_opd', 'room_upgrade',
+    'wow_video_loyalty', 'pcc']);
   var SECTIONS = [
     { id: 'home', label: 'Home', ico: 'home', pages: [{ page: 'home', label: 'Home' }] },
     { id: 'patients', label: 'Patients', ico: 'patients', pages: [
@@ -27,8 +29,10 @@
       { page: 'tablet', label: 'Tablet feedback', perm: FEEDBACK_PERMS }] },
     { id: 'calls', label: 'Discharge calls', short: 'Calls', ico: 'phone', pages: [{ page: 'calls', label: 'Discharge calls', perm: 'discharge_calls' }] },
     { id: 'er', label: 'Emergency (ER)', short: 'ER', ico: 'er', pages: [{ page: 'er', label: 'Emergency (ER)', perm: 'er_register' }] },
-    { id: 'reports', label: 'Reports', ico: 'chart', pages: [
-      { page: 'dashboard', label: 'Dashboard', perm: 'view_dashboard' },
+    // 5.5: Dashboard and ICC Records have their own sections; Reports keeps the Excel downloads.
+    { id: 'dashboard', label: 'Dashboard', ico: 'chart', pages: [{ page: 'dashboard', label: 'Dashboard', perm: 'view_dashboard' }] },
+    { id: 'records', label: 'ICC Records', short: 'Records', ico: 'list', pages: [{ page: 'records', label: 'ICC Records', perm: RECORD_PERMS }] },
+    { id: 'reports', label: 'Reports', ico: 'file', pages: [
       { page: 'exports', label: 'Excel', perm: 'download_excel' }] },
     { id: 'general', label: 'General', ico: 'clipboard', pages: [
       { page: 'general', label: 'Training & activities', perm: ['inventory_training', 'leads', 'night_ipd_opd', 'dama_dor_lama'] },
@@ -215,7 +219,8 @@
       }
       if (ids.indexOf(S.branchId) < 0) { S.branchId = ids[0]; I.Store.set('branchId', S.branchId); }
       S.boot = I.Store.get('boot.' + S.branchId, null);
-      S.index = I.Store.get('index.' + S.branchId, null);
+      I.Store.del('index.' + S.branchId);                     // 5.5: the patient list has a new column (doctor department)
+      S.index = I.Store.get('index3.' + S.branchId, null);
       S.patients = {};
       App.renderShell();
       App.refreshBranch();

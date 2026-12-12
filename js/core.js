@@ -72,6 +72,7 @@
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
     pdf: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 15h6M9 18h4"/>',
     edit: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
+    list: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/>',
     chevron: '<path d="m9 18 6-6-6-6"/>'
   };
   function icon(name, size) {
@@ -272,7 +273,7 @@
     } else {
       State.index = { version: ix.version, cols: ix.cols, rows: ix.rows, builtAt: ix.builtAt };
     }
-    Store.set('index.' + State.branchId, State.index);
+    Store.set('index3.' + State.branchId, State.index);
     return true;
   }
 

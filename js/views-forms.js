@@ -13,7 +13,12 @@
   var GENERAL_KINDS = ['training', 'special_activity', 'care_coach', 'ambulance_108', 'lead_success', 'night_opd', 'lama'];
 
   function forms() { return (S.boot && S.boot.forms) || { forms: [], manual: [] }; }
-  function formDef(kind) { return forms().forms.filter(function (f) { return f.kind === kind; })[0]; }
+  function formDef(kind) {
+    // 5.5: Day IPD / Day OPD records (from ER visits, 8 AM to 8 PM) show like the night ones.
+    var m = /^day_(ipd|opd)$/.exec(kind);
+    if (m) { var n = formDef('night_' + m[1]); return n && Object.assign({}, n, { kind: kind, label: n.label.replace(/^Night/, 'Day') }); }
+    return forms().forms.filter(function (f) { return f.kind === kind; })[0];
+  }
   function label(kind) { if (kind === 'tablet') return 'Tablet Feedback'; var d = formDef(kind); return d ? d.label : kind; }
   function today() { return dayKeyOf(Date.now()); }
   function dayKeyOf(ms) { var d = new Date(ms + 5.5 * 3600000); return d.toISOString().slice(0, 10); }
@@ -628,9 +633,35 @@
       if (sub) sub.textContent = d.open.length + ' to call · ' + d.done.length + ' done today' + (d.later ? ' · ' + d.later + ' tomorrow' : '') + ' · discharged in the last ' + d.poolDays + ' days';
       if (d.canManage) box.appendChild(dutyCard(d, load));
       var chips = h('div', { class: 'chips' });
-      [['mine', 'My calls (' + mine.length + ')'], ['free', 'Not taken (' + free.length + ')'], ['all', 'All open (' + d.open.length + ')'], ['done', 'Done today (' + d.done.length + ')']].forEach(function (c) {
+      [['mine', 'My calls (' + mine.length + ')'], ['free', 'Not taken (' + free.length + ')'], ['all', 'All open (' + d.open.length + ')'], ['done', 'Done today (' + d.done.length + ')'],
+        ['range', 'Done from–to']].forEach(function (c) {
         chips.appendChild(h('button', { class: 'chip' + (filter === c[0] ? ' on' : ''), onclick: function () { filter = c[0]; sessionStorage.setItem('icc.callf', filter); draw(d); } }, c[1]));
       });
+      // 5.5: calls finished between two dates (from the ICC records)
+      if (filter === 'range') {
+        var rb = h('div');
+        var rr = {};
+        try { rr = JSON.parse(sessionStorage.getItem('icc.callrange') || '{}'); } catch (e) { rr = {}; }
+        var listBox = h('div');
+        rb.appendChild(Views._rangeBar(rr.from || I.todayKey(), rr.to || I.todayKey(), function (f, t) {
+          sessionStorage.setItem('icc.callrange', JSON.stringify({ from: f, to: t })); draw(d);
+        }));
+        rb.appendChild(listBox);
+        box.appendChild(h('div', { class: 'card' }, chips, rb));
+        I.clear(listBox).appendChild(h('div', { class: 'muted' }, h('span', { class: 'spin' }), ' Loading…'));
+        I.swr('recordsView', { from: rr.from || I.todayKey(), to: rr.to || I.todayKey(), kind: 'discharge_call' }, function (x) {
+          I.clear(listBox);
+          listBox.appendChild(h('div', { class: 'small muted' }, x.rows.length + ' call(s) done'));
+          var ul2 = h('ul', { class: 'reclist' });
+          x.rows.forEach(function (rec) {
+            ul2.appendChild(h('li', { tabindex: 0, onclick: function () { showRecord(rec, function () { draw(d); }); } },
+              h('div', { class: 'recmain' }, h('span', { class: 'rectext' }, (rec.name || '') + (rec.admn ? ' (' + rec.admn + ')' : '') + ' · ' + (summary(rec.k, rec.data) || 'Discharge call')), stBadge(rec)),
+              h('div', { class: 'small muted' }, fmtDay(rec.d) + ' ' + I.t12(rec.ts) + ' · ' + rec.u)));
+          });
+          listBox.appendChild(ul2);
+        }).catch(function (e) { I.clear(listBox).appendChild(h('div', { class: 'msg err' }, I.errText(e))); });
+        return;
+      }
       var list = filter === 'mine' ? mine : filter === 'free' ? free : filter === 'done' ? d.done : d.open;
       var ul = h('ul', { class: 'list calllist' });
       list.forEach(function (x) { ul.appendChild(callRow(x, d, load)); });

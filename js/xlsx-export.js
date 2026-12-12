@@ -245,19 +245,19 @@
     }, [6, 12, 16, 24, 20, 12, 8, 30, 14, 50, 8, 12, 20, 30]);
   }
 
-  function nightIpd(c) {
-    return log('Night IPD Feedback', ['Sr. No', 'Date of Calling', 'Night IPD Date', 'Patient Name', 'Age/ Sex', 'Dr. Name', 'REFERING DOCTER', 'Diagnosis',
+  function nightIpd(c, day) {
+    return log((day ? 'Day' : 'Night') + ' IPD Feedback', ['Sr. No', 'Date of Calling', (day ? 'Day' : 'Night') + ' IPD Date', 'Patient Name', 'Age/ Sex', 'Dr. Name', 'REFERING DOCTER', 'Diagnosis',
       'Bed Number  ICU/Ward', 'In Time (Emergency)', 'Out Time (Ward)', 'Feedback', 'Floor Manager Update  by', 'Re Assesment (Ward)', 'Remark'],
-    c.by('night_ipd'), function (r) {
+    c.by(day ? 'day_ipd' : 'night_ipd'), function (r) {
       var s = c.snap(r), p = c.p(r), d = r.data;
       return [dmy(r.d), msDmy(s.admn_dt), r.name, ageSex(p || s), s.consultant, s.ref_doctor, d.diagnosis, s.bed, d.in_time, d.out_time, d.feedback, r.u, d.reassessment, d.remark];
     });
   }
 
-  function nightOpd(c) {
-    return log('Night OPD Feedbacks', ['Sr. No.', 'Calling Date', 'Night OPD Date', 'Patient Name', 'Age/ Sex', 'INFORMED  DR NAME', 'BILL AMOUNT', 'Diagnosis',
+  function nightOpd(c, day) {
+    return log((day ? 'Day' : 'Night') + ' OPD Feedbacks', ['Sr. No.', 'Calling Date', (day ? 'Day' : 'Night') + ' OPD Date', 'Patient Name', 'Age/ Sex', 'INFORMED  DR NAME', 'BILL AMOUNT', 'Diagnosis',
       'Bed Number  ICU/Ward', 'In Time (Emergency)', 'Out Time (ER)', 'LAMA/ OPD DISCHARGE', 'Feedback', 'FLOOR MANAGER', 'REMARKS', 'Contact No'],
-    c.by('night_opd'), function (r) {
+    c.by(day ? 'day_opd' : 'night_opd'), function (r) {
       var d = r.data, m = d.manual || {};
       return [dmy(r.d), dmy(d.visit_date), m.name, m.age_sex, d.informed_dr, d.bill_amount, d.diagnosis, d.bed_area, d.in_time, d.out_time, d.disposition,
         d.feedback, r.u, d.remarks, m.contact];
@@ -349,6 +349,8 @@
     add(wb, 'Discharge Feedback', dischargeFb(c));
     add(wb, 'Night IPD Feedback', nightIpd(c));
     add(wb, 'Night OPD Feedbacks', nightOpd(c));
+    add(wb, 'Day IPD Feedback', nightIpd(c, true));                    // 5.5: same columns, 8 AM to 8 PM
+    add(wb, 'Day OPD Feedbacks', nightOpd(c, true));
     add(wb, 'Tablet Feedbacks', tabletSheet(d));
     add(wb, 'Google Reviews', googleR(c));
     add(wb, 'Loyalty Card', loyalty(c, 'Loyalty Card'));
@@ -437,17 +439,17 @@
   /** Daily Estimate Sheet: the old column order (Address1 + Address2 are one Address column). */
   X.buildEstimate = function (d) {
     var head = ['Admn No', 'Umr No', 'Admn Dt', 'Patient Name', 'Age', 'Gender', 'Floor Name', 'Ward Name', 'Actual category',
-      'Room Bed Name', 'Estimation', 'Pending', 'Net Bill', 'Deposit (Advance)', 'Admn Doctor', 'Referl', 'Patient Type', 'Contact No', 'Address'];
+      'Room Bed Name', 'Estimation', 'Pending', 'Net Bill', 'Deposit (Advance)', 'Admn Doctor', 'Referl', 'Patient Type', 'Contact No', 'Address', 'Payment Category'];
     var rows = [head];
     d.rows.forEach(function (r) {
       rows.push([r.admn_no, r.umr_no, r.admn_dt ? { t: 'n', v: serial(r.admn_dt), z: 'dd-mm-yyyy hh:mm' } : '', r.name, r.age, r.gender,
-        r.floor, r.ward, r.actual_category, r.room_bed, r.estimation, r.pending ? 'Pending' : '',
+        r.floor, r.ward, r.actual_category, r.room_bed, r.na ? 'NA' : r.estimation, r.na ? '' : (r.pending ? 'Pending' : ''),
         r.net_bill === '' ? '' : { t: 'n', v: Number(r.net_bill), z: '#,##,##0' },
         r.deposit === '' ? '' : { t: 'n', v: Number(r.deposit), z: '#,##,##0' },
-        r.consultant, r.ref_doctor, r.organisation, r.mobile, r.address]);
+        r.consultant, r.ref_doctor, r.organisation, r.mobile, r.address, r.payment_cat || '']);
     });
     var wb = window.XLSX.utils.book_new();
-    add(wb, 'Sheet1', sheet(rows, [12, 12, 16, 28, 7, 7, 12, 18, 16, 14, 26, 10, 12, 14, 26, 26, 24, 13, 40]));
+    add(wb, 'Sheet1', sheet(rows, [12, 12, 16, 28, 7, 7, 12, 18, 16, 14, 26, 10, 12, 14, 26, 26, 24, 13, 40, 16]));
     return wb;
   };
 
@@ -499,8 +501,9 @@
       'Arrival Mode', '108 Call No', 'Referred By (Doctor / Hospital)', 'How Patient Came to Know', 'Case Type', 'Diagnosis', 'Triage', 'MLC', 'Payer',
       'ER Duty Doctor', 'Consulting Doctor', 'Outcome', 'Bed No', 'ER Out Time', 'ER TAT (min)', 'LAMA / DAMA / Refer Reason', 'Counselling By',
       'Referred To (Hospital)', 'Bill Amount (₹)', 'Follow-up Call', 'Follow-up Feedback', 'Remarks'];
-    var rows = [['ER FOOTFALL TRACKER ' + monthYear(d.month + '-01')], head];
-    d.rows.forEach(function (v, i) {
+    var rows = [['ER FOOTFALL TRACKER ' + monthYear(d.month + '-01') + ' (without SOCH and Chemo)'], head];
+    // 5.5: SOCH and Chemo patients are not part of the footfall; they get their own sheets.
+    d.rows.filter(function (v) { return v.grp !== 'SOCH' && v.grp !== 'Chemo'; }).forEach(function (v, i) {
       rows.push([i + 1, { t: 'n', v: Math.floor(serial(v.in_ts)), z: 'dd-mm-yyyy' }, erTime(v.in_ts), v.shift, v.name, v.age, v.sex, v.mobile, v.mr_no, v.admn_no,
         v.area, v.arrival_mode, v.call_108, v.referred_by, v.how_know, v.case_type, v.diagnosis, v.triage, v.mlc, v.payer, v.er_doctor, v.consultant,
         v.outcome, v.bed, erTime(v.out_ts), erTat(v), v.reason, v.counselled_by, v.referred_to, v.bill_amount === '' ? '' : Number(v.bill_amount),
@@ -508,29 +511,52 @@
     });
     var wb = window.XLSX.utils.book_new();
     add(wb, 'ER FootFall Tracker', sheet(rows, [6, 11, 9, 7, 26, 6, 5, 13, 12, 12, 30, 18, 10, 26, 18, 18, 30, 10, 6, 14, 18, 24, 16, 8, 9, 8, 22, 16, 20, 10, 14, 30, 24]));
+    var V = window.Views, my = monthYear(d.month + '-01');
+    var adm = function (v) { return ['Admitted - Ward', 'Admitted - ICU', 'Cath lab / OT'].indexOf(v.outcome) >= 0; };
+    var all = d.rows.filter(function (v) { return v.grp !== 'SOCH' && v.grp !== 'Chemo'; });
+    [['Day IPD', function (v) { return adm(v) && v.shift === 'Day'; }, 'ipd'], ['Night IPD', function (v) { return adm(v) && v.shift === 'Night'; }, 'ipd'],
+      ['Day OPD', function (v) { return !adm(v) && v.outcome && v.shift === 'Day'; }, 'opd'], ['Night OPD', function (v) { return !adm(v) && v.outcome && v.shift === 'Night'; }, 'opd']]
+      .forEach(function (x) { add(wb, x[0], erListSheet(all.filter(x[1]), V._erCols(x[2]), x[0].toUpperCase() + ' · ' + my)); });
+    ['SOCH', 'Chemo'].forEach(function (g) {
+      var list = d.rows.filter(function (v) { return v.grp === g; });
+      add(wb, g + ' ER', erListSheet(list, V._erCols('ipd').filter(function (c) { return c[0] !== 'IP No'; }).concat([['IP No', 'admn_no']]), g + ' ER PATIENTS · ' + my));
+    });
     return wb;
   };
 
-  /** ER Night Call Report: the two tables of the old sheet (night admissions, night OPD). */
+  /** 5.5: one ER list sheet with the columns of ER > IPD / OPD (cols = [[heading, key or function], ...]). */
+  function erListSheet(list, cols, title) {
+    var rows = [[title], ['Sr No'].concat(cols.map(function (c) { return c[0]; }))];
+    list.forEach(function (v, i) {
+      rows.push([i + 1].concat(cols.map(function (c) {
+        var x = typeof c[1] === 'function' ? c[1](v) : v[c[1]];
+        if (c[1] === 'bill_amount' || c[1] === 'tat') return x === '' || x === undefined ? '' : Number(x);
+        return x === undefined || x === null ? '' : x;
+      })));
+    });
+    return sheet(rows, [6].concat(cols.map(function (c) { return /Feedback|Diagnosis|Remarks|Re-assessment|follow-up/i.test(c[0]) ? 30 : /Patient|Consultant|doctor|Referred/i.test(c[0]) ? 22 : 11; })));
+  }
+  X.buildErList = function (list, cols, title) {
+    var wb = window.XLSX.utils.book_new();
+    add(wb, title.slice(0, 31), erListSheet(list, cols, title));
+    return wb;
+  };
+
+  /** 5.5: one plain table (ICC Records lists). */
+  X.buildTable = function (sheetName, title, head, rows) {
+    var aoa = [[title], head].concat(rows);
+    var wb = window.XLSX.utils.book_new();
+    add(wb, String(sheetName).replace(/[\\/?*\[\]:]/g, ' ').slice(0, 31),
+      sheet(aoa, head.map(function (x, i) { return i === 0 ? 6 : Math.min(36, Math.max(10, String(x).length + 2)); })));
+    return wb;
+  };
+
+  /** ER Night Call Report (5.5 columns): Night IPD and Night OPD, each on its own sheet. */
   X.buildErNight = function (d) {
     var on = dot(d.day);
-    var rows = [['NIGHT ADMISSION PATIENT 8 PM TO 8 AM ON ' + on],
-      ['SR NO.', 'PATIENT NAME', 'AGE/SEX', 'CONSULTING DOCTER', 'REFERING DOCTER', 'DIAGNOSIS', 'BED NUMBER ICU/WARD', 'IN TIME (EMERGENCY)', 'OUT TIME (WARD)',
-        'FEEDBACK', 'RE- ASSESMENT WARD/ICU', 'FLOOR MANAGER', 'REMARKS']];
-    d.admissions.forEach(function (v, i) {
-      rows.push([i + 1, v.name, erAgeSex(v), v.consultant, v.referred_by, v.diagnosis, v.bed, erTime(v.in_ts), erTime(v.out_ts), v.fb_text, v.reassessment, v.fb_by, v.remarks]);
-    });
-    var second = rows.length;
-    rows.push(['NIGHT OPD PATIENT 8 PM TO 8 AM ON ' + on]);
-    rows.push(['SR NO.', 'PATIENT NAME', 'AGE/SEX', 'INFORMED DR NAME', 'BILL AMOUNT', 'DIAGNOSIS', 'BED NUMBER ICU/WARD', 'IN TIME (EMERGENCY)', 'OUT TIME',
-      'LAMA/ DISCHARGE', 'FEEDBACK', '', 'FLOOR MANAGER', 'REMARKS', 'CONTACT NO.']);
-    d.opd.forEach(function (v, i) {
-      rows.push([i + 1, v.name, erAgeSex(v), v.er_doctor || v.consultant, v.bill_amount === '' ? '' : Number(v.bill_amount), v.diagnosis, 'ER', erTime(v.in_ts),
-        erTime(v.out_ts), v.outcome === 'LAMA' ? 'LAMA' : 'OPD', [v.fu_status, v.fu_note].filter(String).join(': '), '', v.fu_by, v.remarks, v.mobile]);
-    });
     var wb = window.XLSX.utils.book_new();
-    add(wb, 'ER Night Call Report', sheet(rows, [6, 26, 8, 26, 22, 30, 12, 12, 12, 34, 24, 14, 24, 14, 13],
-      [{ s: { r: 0, c: 0 }, e: { r: 0, c: 14 } }, { s: { r: second, c: 0 }, e: { r: second, c: 14 } }]));
+    add(wb, 'Night IPD', erListSheet(d.admissions, window.Views._erCols('ipd'), 'NIGHT IPD (ADMITTED FROM ER) 8 PM TO 8 AM ON ' + on));
+    add(wb, 'Night OPD', erListSheet(d.opd, window.Views._erCols('opd'), 'NIGHT OPD (SENT HOME / LAMA / DAMA / REFERRED) 8 PM TO 8 AM ON ' + on));
     return wb;
   };
 

@@ -29,10 +29,24 @@
     main.appendChild(h('div', { class: 'pagehead' }, h('div', null, h('h1', null, 'Estimate sheet'), sub), h('div', { class: 'row' }, expBtn, expFile, dl)));
     var expMsg = h('div');
     main.appendChild(expMsg);
+    // 5.5: two tabs. Estimation = Cash, TPA, SOCH (typed); NA = Yojana, Corporate, Clinical Research (view and check only).
+    var mode = sessionStorage.getItem('icc.estmode') === 'na' ? 'na' : 'est';
+    var tabs = h('div', { class: 'tabs' });
+    main.appendChild(tabs);
     var q = h('input', { type: 'search', placeholder: 'Search by bed, name or IP no', 'aria-label': 'Search' });
     var pendingOnly = sessionStorage.getItem('icc.estp') === '1';
     var chip = h('button', { class: 'chip' + (pendingOnly ? ' on' : '') }, 'Pending only');
     main.appendChild(h('div', { class: 'toolbar' }, h('div', { class: 'searchbox grow' }, I.icon('search', 16), q), chip));
+    function drawTabs() {
+      I.clear(tabs);
+      var nEst = data ? data.rows.filter(function (r) { return !r.na; }).length : '', nNa = data ? data.rows.filter(function (r) { return r.na; }).length : '';
+      [['est', 'Estimation', nEst], ['na', 'NA (view only)', nNa]].forEach(function (t) {
+        tabs.appendChild(h('button', { class: t[0] === mode ? 'on' : '', onclick: function () {
+          mode = t[0]; sessionStorage.setItem('icc.estmode', mode); chip.style.display = mode === 'na' ? 'none' : ''; if (data) draw();
+        } }, t[1] + (data ? ' (' + t[2] + ')' : '')));
+      });
+    }
+    chip.style.display = mode === 'na' ? 'none' : '';
     var box = h('div');
     main.appendChild(box);
     var data = null, dirty = {};
@@ -47,12 +61,13 @@
     }
     function matches(r) {
       var s = q.value.trim().toLowerCase();
-      if (pendingOnly && !r.pending) return false;
+      if (mode === 'na' ? !r.na : r.na) return false;
+      if (mode !== 'na' && pendingOnly && !r.pending) return false;
       if (!s) return true;
       return [r.bed, r.name, r.admn_no, r.umr_no].join(' ').toLowerCase().indexOf(s) >= 0;
     }
     function head() {
-      var pend = data.rows.filter(function (r) { return r.pending; }).length;
+      var pend = data.rows.filter(function (r) { return r.pending && !r.na; }).length;
       sub.textContent = data.rows.length + ' staying · ' + pend + ' pending' +
         (data.bedOccAt ? ' · Bed Occupancy upload of ' + data.bedOccAt : ' · no Bed Occupancy upload yet') +
         (data.expenditureAt ? ' · expenditure report of ' + data.expenditureAt : '');
@@ -61,6 +76,8 @@
     function draw() {
       I.clear(box);
       head();
+      drawTabs();
+      if (mode === 'na') box.appendChild(h('p', { class: 'small muted' }, 'No estimate is needed for ' + (data.naCats || []).join(', ') + '. Check the patients here; the Excel shows "NA". If a category is wrong (for example Yojana is now Cash), press Change category and the patient moves to Estimation.'));
       var list = data.rows.filter(matches);
       if (!list.length) { box.appendChild(h('div', { class: 'card' }, h('p', { class: 'muted' }, data.rows.length ? 'Nothing matches.' : 'No patients staying. Upload today\'s HIS files first.'))); return; }
       var dlist = h('datalist', { id: 'est-cats' }, (data.categories || []).map(function (c) { return h('option', { value: c }); }));
@@ -72,8 +89,33 @@
           card = h('div', { class: 'card estcard' }, h('h2', null, floor || 'No floor'));
           box.appendChild(card);
         }
-        card.appendChild(row(r));
+        card.appendChild(r.na ? naRow(r) : row(r));
       });
+    }
+    /** Change the payment category (kept at the next HIS upload). */
+    function changeCat(r) {
+      var sel = h('select', { 'aria-label': 'Payment category' }, (data.paymentCategories || []).map(function (c) { return h('option', { value: c, selected: c === r.payment_cat ? 'selected' : null }, c); }));
+      I.modal('Change category · ' + r.name, h('div', { class: 'form' }, h('p', { class: 'small muted' }, 'Now ' + (r.payment_cat || 'not set') + '. The change is kept when HIS files are uploaded again.'),
+        h('label', { class: 'f' }, h('span', null, 'Payment category'), sel)), [{ label: 'Cancel' }, { label: 'Change', primary: true, onClick: function () {
+          if (sel.value === r.payment_cat) return true;
+          return I.Api.call('estimateCategory', { admn_no: r.admn_no, payment_cat: sel.value }).then(function (d) {
+            r.payment_cat = d.payment_cat; r.na = d.na;
+            if (!d.na) r.pending = !String(r.estimation || '').trim();
+            I.toast('Category changed to ' + d.payment_cat + (d.na ? '' : ' · now under Estimation'));
+            I.swrClear();
+            window.App.dataChanged && window.App.dataChanged();
+            draw();
+            return true;
+          }).catch(function (e) { I.toast(I.errText(e), true); return false; });
+        } }]);
+    }
+    function naRow(r) {
+      return h('div', { class: 'estrow na' },
+        h('div', { class: 'esthead' }, h('span', { class: 'bed' }, r.bed || '—'),
+          h('div', { class: 'grow' }, h('b', null, r.name), h('div', { class: 'small muted' },
+            [r.admn_no, [r.age, r.gender].filter(String).join(' '), 'admitted ' + r.admn_f, r.ward, r.organisation, r.consultant].filter(String).join(' · '))),
+          h('span', { class: 'badge navy' }, r.payment_cat), h('span', { class: 'badge grey' }, 'Estimation NA'),
+          h('button', { class: 'btn small', onclick: function () { changeCat(r); } }, 'Change category')));
     }
     function row(r) {
       var st = h('span', { class: 'small muted estst' }, r.updated ? 'Saved by ' + r.updated : '');
@@ -131,7 +173,7 @@
           h('label', { class: 'f wide2' }, h('span', null, 'Estimation'), est),
           h('label', { class: 'f' }, h('span', null, 'Net Bill (₹)'), bill),
           h('label', { class: 'f' }, h('span', null, 'Deposit (₹)'), dep)),
-        h('div', { class: 'estfoot' }, pendLabel, over ? h('span', { class: 'badge warn' }, 'Bill is above the deposit') : null, hint, st));
+        h('div', { class: 'estfoot' }, pendLabel, r.payment_cat ? h('button', { class: 'btn small ghost', title: 'Change the payment category', onclick: function () { changeCat(r); } }, r.payment_cat + ' · change') : null, over ? h('span', { class: 'badge warn' }, 'Bill is above the deposit') : null, hint, st));
     }
     expFile.addEventListener('change', function () {
       var file = expFile.files[0];
