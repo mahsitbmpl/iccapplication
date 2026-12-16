@@ -74,8 +74,8 @@
       if (!b) return;
       var lastU = b.last || b.Evening || b.Morning, n = b.count || (b.Morning ? 1 : 0) + (b.Evening ? 1 : 0);
       cl.appendChild(h('li', null, h('span', { class: 'fname' }, b.label),
-        h('span', { class: 'slotpill ' + (lastU ? 'done' : 'missing'), title: lastU ? lastU.by + ' · ' + lastU.rows + ' rows' : 'Not uploaded yet' },
-          I.icon(lastU ? 'check' : 'circle', 13), lastU ? 'Last ' + I.t12(lastU.at) + (n > 1 ? ' · ' + n + ' today' : '') : 'Not uploaded today')));
+        h('span', { class: 'slotpill ' + (lastU ? 'done' : 'missing'), title: lastU ? (lastU.src === 'auto' ? 'HIS robot' : lastU.by) + ' · ' + lastU.rows + ' rows' : 'Not uploaded yet' },
+          I.icon(lastU ? 'check' : 'circle', 13), lastU ? (lastU.src === 'auto' ? 'Auto ' : 'Manual ') + I.t12(lastU.at) + (n > 1 ? ' · ' + n + ' today' : '') : 'Not uploaded today')));
     });
     var right = h('div', null, h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h2', null, 'HIS uploads today'),
       I.can('upload') ? h('a', { href: '#/upload', class: 'small' }, 'Upload files') : null), cl));
@@ -640,7 +640,7 @@
           (function () {
             var x = st.last || st.Evening || st.Morning, n = st.count || (st.Morning ? 1 : 0) + (st.Evening ? 1 : 0);
             return [h('div', { class: 'slot' + (x ? ' done' : ' missing') }, I.icon(x ? 'check' : 'circle', 14),
-              x ? 'Last: ' + I.t12(x.at) + ', ' + x.by + ', ' + x.rows + ' rows' : 'Not uploaded today'),
+              x ? 'Last: ' + I.t12(x.at) + ', ' + (x.src === 'auto' ? 'Auto (HIS robot)' : x.by) + ', ' + x.rows + ' rows' : 'Not uploaded today'),
               n > 1 ? h('div', { class: 'slot small muted' }, n + ' uploads today') : null];
           })(),
           d ? h('div', { class: 'file' }, h('div', { class: 'fname', title: d.fileName }, d.fileName),

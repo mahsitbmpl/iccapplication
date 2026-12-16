@@ -363,6 +363,46 @@
 
   /* ================= HEALTH ================= */
 
+  /** 5.6: the HIS robot on the IT PC (uploads the HIS reports by itself). */
+  function robotCard() {
+    var card = h('div', { class: 'card robotcard' }, h('h2', null, 'HIS robot'), h('span', { class: 'spin' }));
+    function draw(x) {
+      I.clear(card);
+      var lr = x.lastRun;
+      var state = !x.installed ? ['grey', 'Not running yet'] : x.paused ? ['warn', 'Paused'] : lr && !lr.ok ? ['bad', 'Last run failed'] :
+        x.missing.length ? ['warn', 'Day not closed'] : ['ok', 'Working'];
+      card.appendChild(h('div', { class: 'row between' }, h('h2', null, 'HIS robot'), h('span', { class: 'badge ' + state[0] }, state[1])));
+      if (!x.installed) {
+        card.appendChild(h('p', { class: 'small muted' }, x.users ? 'A "HIS Robot" user exists. The robot shows here after its first run on the IT PC.'
+          : 'To upload the HIS reports automatically: create a user with the role "HIS Robot" (Users), then install the robot on the IT PC (install guide).'));
+      }
+      var rows = [];
+      if (lr) rows.push(['Last run', lr.atText + ' · ' + (lr.choice || '') + ' · ' + (lr.ok ? 'OK' : 'failed' + (lr.step ? ' at "' + lr.step + '"' : '')) ]);
+      if (lr && lr.ok && lr.summary) rows.push(['Uploaded', lr.summary + (lr.closed && lr.closed.length ? ' · closed ' + lr.closed.join(', ') : '')]);
+      if (lr && !lr.ok && lr.error) rows.push(['Reason', lr.error]);
+      if (lr && lr.warnings && lr.warnings.length) rows.push(['Notes', lr.warnings.join(' · ')]);
+      if (x.installed) {
+        rows.push(['Last good upload', x.lastOk || 'none yet']);
+        rows.push(['Last day closed at midnight', (x.lastClosed || 'none yet') + (x.missing.length ? ' · not closed: ' + x.missing.join(', ') : '')]);
+        if (x.fails) rows.push(['Failed runs in a row', String(x.fails)]);
+      }
+      rows.push(['Planned runs', x.dayRuns.join(', ') + ' (Today) · ' + x.closeRun + ' (Yesterday, closes the day)']);
+      rows.push(['Alerts to', x.alertTo || 'reply-to email (set "HIS robot alerts" in Email)']);
+      card.appendChild(table(['', ''], rows));
+      var b = h('button', { class: 'btn' + (x.paused ? ' primary' : '') }, x.paused ? 'Resume robot' : 'Pause robot');
+      b.addEventListener('click', function () {
+        b.disabled = true;
+        I.Api.call('robotPause', { paused: !x.paused }).then(function (r) {
+          I.toast(r.paused ? 'Robot paused: it uploads nothing until resumed' : 'Robot resumed'); load();
+        }).catch(function (e) { b.disabled = false; I.toast(I.errText(e), true); });
+      });
+      card.appendChild(h('div', { class: 'rowbtns' }, b, h('span', { class: 'small muted' }, 'Pause while HIS is under maintenance or the robot needs fixing. Manual upload always works.')));
+    }
+    function load() { I.Api.call('robotStatus', {}).then(draw).catch(function (e) { I.clear(card).appendChild(h('div', { class: 'msg err' }, I.errText(e))); }); }
+    load();
+    return card;
+  }
+
   Views.health = function (main) {
     main.appendChild(h('div', { class: 'pagehead' }, h('div', null, h('h1', null, 'Health'), h('div', { class: 'sub' }, 'Automatic jobs, backups, sheet sizes and mail.'))));
     var box = h('div');
@@ -382,6 +422,7 @@
         b.addEventListener('click', function () { b.disabled = true; fn().then(function (r) { I.toast(r); load(); }).catch(function (e) { b.disabled = false; I.toast(I.errText(e), true); }); });
         return b;
       };
+      box.appendChild(robotCard());
       box.appendChild(h('div', { class: 'card' }, h('h2', null, 'Automatic jobs'),
         table(['Job', 'Last run', 'Result'], [job('Nightly (02:00): reports saved, archive, backup', x.jobs.nightly), job('Backup', x.jobs.backup),
           job('Daily mail (18:00)', x.jobs.daily), job('Weekly mail (Monday 09:00)', x.jobs.weekly), ['Mail sender (every 5 min)', x.jobs.mailCheck || 'not yet', '']]),
