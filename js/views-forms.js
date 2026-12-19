@@ -19,7 +19,7 @@
     if (m) { var n = formDef('night_' + m[1]); return n && Object.assign({}, n, { kind: kind, label: n.label.replace(/^Night/, 'Day') }); }
     return forms().forms.filter(function (f) { return f.kind === kind; })[0];
   }
-  function label(kind) { if (kind === 'tablet') return 'Tablet Feedback'; var d = formDef(kind); return d ? d.label : kind; }
+  function label(kind) { if (kind === 'tablet') return 'Discharge Feedback (Tablet)'; var d = formDef(kind); return d ? d.label : kind; }
   function today() { return dayKeyOf(Date.now()); }
   function dayKeyOf(ms) { var d = new Date(ms + 5.5 * 3600000); return d.toISOString().slice(0, 10); }
   function fmtDay(d) { return d ? d.slice(8, 10) + '-' + d.slice(5, 7) + '-' + d.slice(0, 4) : ''; }
@@ -31,7 +31,7 @@
 
   /** One short line from a record's values. */
   function summary(kind, data) {
-    if (kind === 'tablet') return 'Score ' + data.score + (data.feedback ? ' · ' + data.feedback : '');
+    if (kind === 'tablet') return (data.src === 'app' ? 'NPS ' + data.nps : 'Score ' + data.score) + (data.feedback ? ' · ' + data.feedback : '');
     var def = formDef(kind);
     if (!def) return '';
     var parts = [];
@@ -49,7 +49,7 @@
 
   function stBadge(rec) {
     var out = [];
-    if (rec.st) out.push(h('span', { class: 'badge ' + (rec.st === 'Positive' ? 'ok' : 'bad') }, rec.st));
+    if (rec.st) out.push(h('span', { class: 'badge ' + (rec.st === 'Positive' ? 'ok' : rec.st === 'Neutral' ? 'grey' : 'bad') }, rec.st));
     var s = rec.s;
     if (s === 'saving') return [h('span', { class: 'badge saving' }, 'Saving…')];
     var cs = rec.k === 'complaint' ? s : (rec.data && rec.data.cmp ? rec.data.cs : '');
@@ -435,7 +435,31 @@
       }).catch(function () { I.clear(sigBox).appendChild(h('span', { class: 'muted small' }, 'Signature not loaded (no connection).')); });
     } else if (def) def.fields.forEach(function (f) { row(f.l, f.t === 'stars' && rec.data[f.k] !== '' ? starText(rec.data[f.k]) : rec.data[f.k]); });
     if (rec.data && rec.data.resolved) row('Resolved', rec.data.resolved + (rec.data.resolved_remark ? ': ' + rec.data.resolved_remark : '') + (rec.data.resolved_by ? ' · ' + rec.data.resolved_by + ' ' + I.fmtDT(rec.data.resolved_ts) : ''));
-    if (rec.k === 'tablet') {
+    if (rec.k === 'tablet' && rec.data.src === 'app') {
+      // 5.7: form filled in the app: NPS, every answer with the question text of the form, comments, signature (Admin only)
+      var tf = settings().tablet_form || { questions: [] };
+      row('NPS', rec.data.nps + ' · ' + (rec.st === 'Positive' ? 'Promoter' : rec.st === 'Neutral' ? 'Passive' : 'Detractor'));
+      var com = rec.data.comments || {};
+      tf.questions.forEach(function (q) {
+        var v = (rec.data.ratings || {})[q.key];
+        if (v === undefined && !com[q.key]) return;
+        row(q.en, (v === undefined ? 'not answered' : v + ' / 10') + (com[q.key] ? '\n“' + com[q.key] + '”' : ''));
+      });
+      Object.keys(rec.data.ratings || {}).forEach(function (k) {
+        if (!tf.questions.some(function (q) { return q.key === k; })) row(k, rec.data.ratings[k] + ' / 10');
+      });
+      row('Suggestions', rec.data.feedback);
+      var tAdmn = rec.admn || (patient && patient.admn_no);
+      if (I.can('manage_users') && tAdmn) {
+        var tSig = h('div', { class: 'sigview' }, h('button', { class: 'btn small', onclick: function () {
+          I.clear(tSig).appendChild(h('span', { class: 'muted small' }, 'Loading signature…'));
+          I.Api.call('tabletSig', { key: tAdmn + '|' + rec.ts }).then(function (d) {
+            I.clear(tSig).appendChild(d.sig ? h('img', { src: 'data:image/png;base64,' + d.sig, alt: 'Signature', width: 240, height: 80 }) : h('span', { class: 'muted small' }, 'Signature picture not found.'));
+          }).catch(function (e) { I.clear(tSig).appendChild(h('span', { class: 'muted small' }, I.errText(e))); });
+        } }, 'Show signature'));
+        dl.appendChild(h('dt', null, 'Signature')); dl.appendChild(h('dd', null, tSig));
+      }
+    } else if (rec.k === 'tablet') {
       row('Score', rec.data.score);
       row('Feedback', rec.data.feedback);
       var labels = { diet: 'Dietitian / Food', radiology: 'Radiology / Lab', coordination: 'Floor Manager coordination', rights: 'Rights explained',
@@ -516,10 +540,14 @@
         });
       } }, I.icon('pen', 14), doneToday ? 'Floor round done today' : 'Floor round'));
     }
+    // 5.7: Discharge Feedback (Tablet): the patient fills the form on the tablet (full screen).
+    if (!hist && I.can('active_feedback')) {
+      add.appendChild(h('button', { class: 'chip add', onclick: function () { I.go('tabletform/' + encodeURIComponent(p.admn_no)); } }, I.icon('feedback', 14), 'Discharge Feedback (Tablet)'));
+    }
     SECTION_ORDER.forEach(function (k) {
       if (k === 'tablet') return;
       if (k === 'discharge_call') {
-        if (p.status === 'DISCHARGED' && I.can('discharge_calls') && !hist) add.appendChild(h('button', { class: 'chip add', onclick: function () { callDialog(p.admn_no, p, onChange); } }, I.icon('phone', 14), 'Discharge call'));
+        if (p.status === 'DISCHARGED' && I.can('discharge_calls') && !hist) add.appendChild(h('button', { class: 'chip add', onclick: function () { callDialog(p.admn_no, p, onChange); } }, I.icon('phone', 14), 'Discharge Feedback Call'));
         return;
       }
       var def = formDef(k);
@@ -616,7 +644,7 @@
   }
 
   Views.calls = function (main) {
-    main.appendChild(h('div', { class: 'pagehead' }, h('div', null, h('h1', null, 'Discharge calls'),
+    main.appendChild(h('div', { class: 'pagehead' }, h('div', null, h('h1', null, 'Discharge Feedback Calls'),
       h('div', { class: 'sub', id: 'callsub' }, 'Loading…'))));
     var box = h('div');
     main.appendChild(box);
@@ -891,7 +919,7 @@
     var status = h('span', { class: 'slotpill ' + (st ? 'done' : '') }, st ? 'Uploaded ' + st.at + ' by ' + st.by : 'Not uploaded today');
     var input = h('input', { type: 'file', accept: '.csv,.txt,.xls,.xlsx', class: 'visually-hidden', id: 'tabfile' });
     var out = h('div');
-    var card = h('div', { class: 'card' }, h('div', { class: 'cardhead' }, h('h2', null, 'Tablet Feedback'), h('span', { class: 'badge grey' }, 'Optional'), status),
+    var card = h('div', { class: 'card' }, h('div', { class: 'cardhead' }, h('h2', null, 'Tablet software file (backup)'), h('span', { class: 'badge grey' }, 'Optional'), status),
       h('p', { class: 'small muted' }, 'Export "Feedback Patientwise" from the tablet software and choose the file. Rows already uploaded are skipped, so the whole month can be uploaded every day. The phone number column is not read.'),
       h('label', { class: 'btn', for: 'tabfile' }, I.icon('file', 16), 'Choose tablet file'), input, out);
     input.addEventListener('change', function () {
@@ -905,7 +933,7 @@
         return I.Api.call('uploadTablet', { fileName: file.name, rows: parsed.rows }).then(function (d) {
           var s = d.summary;
           I.clear(out).appendChild(h('div', { class: 'msg ok' }, s.new + ' new feedback rows saved (' + s.duplicates + ' already there). ' +
-            s.positive + ' positive, ' + s.negative + ' negative. ' + s.matched + ' linked to patient cards' +
+            s.positive + ' positive, ' + s.negative + ' negative (the rest neutral). ' + s.matched + ' linked to patient cards' +
             (s.notInRegistry ? ', ' + s.notInRegistry + ' not in the patient list (older or not uploaded from HIS)' : '') + '.' +
             (parsed.meta.missing.length ? ' Columns not found: ' + parsed.meta.missing.join(', ') + '.' : '')));
           status.className = 'slotpill done';

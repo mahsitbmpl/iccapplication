@@ -26,8 +26,8 @@
       { page: 'feedback', label: 'All feedback', perm: FEEDBACK_PERMS },
       { page: 'greviews', label: 'Google reviews', perm: 'google_reviews' },
       { page: 'complaints', label: 'Complaints', perm: ['raise_complaints', 'close_complaints'] },
-      { page: 'tablet', label: 'Tablet feedback', perm: FEEDBACK_PERMS }] },
-    { id: 'calls', label: 'Discharge calls', short: 'Calls', ico: 'phone', pages: [{ page: 'calls', label: 'Discharge calls', perm: 'discharge_calls' }] },
+      { page: 'tablet', label: 'Discharge Feedback (Tablet)', perm: FEEDBACK_PERMS }] },
+    { id: 'calls', label: 'Discharge Feedback Calls', short: 'Calls', ico: 'phone', pages: [{ page: 'calls', label: 'Discharge Feedback Calls', perm: 'discharge_calls' }] },
     { id: 'er', label: 'Emergency (ER)', short: 'ER', ico: 'er', pages: [{ page: 'er', label: 'Emergency (ER)', perm: 'er_register' }] },
     // 5.5: Dashboard and ICC Records have their own sections; Reports keeps the Excel downloads.
     { id: 'dashboard', label: 'Dashboard', ico: 'chart', pages: [{ page: 'dashboard', label: 'Dashboard', perm: 'view_dashboard' }] },
@@ -46,7 +46,7 @@
       { page: 'system', label: 'System / Audit', perm: 'manage_users' },
       { page: 'branches', label: 'Branches', superOnly: true }] }
   ];
-  var EXTRA_PAGE_SECTION = { patient: 'patients', upload: 'home' };
+  var EXTRA_PAGE_SECTION = { patient: 'patients', upload: 'home', tabletform: 'feedback' };
   var LAZY_PAGES = ['settings', 'users', 'branches', 'system'];
   function pageAllowed(pg) {
     if (pg.superOnly) return !!(S.profile && S.profile.user.is_super);
@@ -324,7 +324,7 @@
         return h('label', { class: 'branchsel' }, I.icon('branches', 15), sel);
       }
       var callsOnly = App.callsOnly();
-      var secs = callsOnly ? [{ id: 'calls', label: 'Discharge calls', short: 'Calls', ico: 'phone', pages: [{ page: 'calls' }] }] : visibleSections();
+      var secs = callsOnly ? [{ id: 'calls', label: 'Discharge Feedback Calls', short: 'Calls', ico: 'phone', pages: [{ page: 'calls' }] }] : visibleSections();
       var nav = h('nav', { class: 'navlist', 'aria-label': 'Main' });
       secs.forEach(function (sec) {
         nav.appendChild(h('a', { href: '#/' + sec.pages[0].page, 'data-sec': sec.id }, I.icon(sec.ico), h('span', null, sec.label)));
@@ -401,7 +401,9 @@
       if (!S.boot) { main.appendChild(h('div', { class: 'muted' }, h('span', { class: 'spin' }), ' Loading branch…')); return; }
       // Section tabs (for example Feedback: Floor round, All feedback, Google reviews, Complaints, Tablet feedback)
       var cur = App.callsOnly() ? null : visibleSections().filter(function (x) { return x.id === sec; })[0];
-      if (cur && cur.pages.length > 1 && r.page !== 'patient') {
+      // 5.7: the patient fills the Discharge Feedback (Tablet) form full screen (no menus).
+      document.body.classList.toggle('kiosk', r.page === 'tabletform' && !App.callsOnly());
+      if (cur && cur.pages.length > 1 && r.page !== 'patient' && r.page !== 'tabletform') {
         var tabs = h('nav', { class: 'sectabs', 'aria-label': cur.label });
         cur.pages.forEach(function (pg) {
           tabs.appendChild(h('a', { href: '#/' + pg.page, class: pg.page === r.page ? 'on' : null, 'aria-current': pg.page === r.page ? 'page' : null }, pg.label));

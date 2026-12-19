@@ -577,6 +577,8 @@ label.check input { width: 18px; height: 18px; }
 .fbk span { font-size: 12.5px; color: var(--ink-2); }
 .fbk.bad { background: var(--red-soft); }
 .fbk.bad b { color: var(--red); }
+.fbk.good { background: var(--olive-soft); }
+.fbk.good b { color: var(--olive-ink); }
 .fblist li.neg { border-left: 3px solid var(--red); }
 .ptdet { color: var(--ink-2); margin-top: 2px; }
 @media (max-width: 560px) { .fbkpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -676,3 +678,60 @@ table.t tr.click:hover th, table.t tr.click:hover td { background: var(--sky-sof
 .hisname { display: inline-flex; align-items: center; gap: 2px; margin: 0 6px 2px 0; background: var(--line-2); border-radius: 999px; padding: 0 2px 0 8px; }
 .linkx { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 5px; font-size: 11px; }
 .linkx:hover { color: var(--red); }
+
+/* ---------- 5.7: Discharge Feedback (Tablet), full screen on the tablet ---------- */
+body.kiosk .sidenav, body.kiosk .bottomnav, body.kiosk .topbar { display: none !important; }
+body.kiosk .main { max-width: 880px; padding-bottom: 40px; }
+.tf-exit { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.tf-pick h1 { margin: 0 0 4px; }
+.tf { display: flex; flex-direction: column; gap: 12px; }
+.tf .gu, .tf-thanks .gu { font-family: "Noto Sans Gujarati", "Nirmala UI", "Shruti", system-ui, sans-serif; color: var(--ink-2); }
+.tf-head { background: var(--navy); color: #fff; border-radius: var(--r-lg); padding: 18px 20px 16px; }
+.tf-head .tf-hosp { font-size: 13px; color: #b9c5e6; font-weight: 600; }
+.tf-head h1 { margin: 2px 0 6px; font-size: 26px; line-height: 1.2; color: #fff; }
+.tf-head p { margin: 0; color: #dfe6f7; }
+.tf-head p.gu { color: #c3cdea; margin-top: 2px; }
+.tf-who { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 6px 14px; margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .18); }
+.tf-who div { display: flex; flex-direction: column; }
+.tf-who span { font-size: 12px; color: #9fb0d9; }
+.tf-who b { font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
+.tf-q { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 14px 16px; }
+.tf-q.nps { border: 2px solid var(--sky); background: linear-gradient(var(--sky-soft), #fff 70%); }
+.tf-q.missing { border: 2px solid var(--red); background: var(--red-soft); }
+.tf-qt { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 10px; }
+.tf-qt .en { font-size: 17px; font-weight: 650; line-height: 1.35; }
+.tf-qt .gu { font-size: 16px; margin-top: 2px; }
+.tf-qt .req { color: var(--red); }
+.tf-no { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--navy-soft); color: var(--navy); font-weight: 700; font-size: 14px; display: inline-flex; align-items: center; justify-content: center; }
+.tf-scale { display: grid; grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 6px; }
+.tf-n { min-height: 52px; border: 1.5px solid #cdd6e6; border-radius: 10px; background: #fff; font-size: 19px; font-weight: 700; color: var(--ink); cursor: pointer; padding: 0; }
+.tf-n:hover { border-color: var(--navy-3); }
+.tf-n.on { background: var(--navy); border-color: var(--navy); color: #fff; }
+.tf-ends { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin: 4px 2px 6px; }
+.tf-com textarea, .tf-q > textarea { width: 100%; font-size: 16px; border: 1px solid var(--line); border-radius: var(--r-md); padding: 8px 10px; }
+.tf-sig .sigwrap { margin-top: 0; }
+.tf-submit { min-height: 58px; font-size: 19px; width: 100%; }
+.tf-closing { text-align: center; font-size: 22px; font-weight: 700; font-style: italic; color: var(--olive-ink); letter-spacing: .04em; margin: 6px 0; }
+.tf-thanks { max-width: 520px; margin: 12vh auto 0; text-align: center; background: var(--surface); border-radius: var(--r-lg); padding: 30px 24px; border: 1px solid var(--line); }
+.tf-thanks h1 { margin: 10px 0 0; font-size: 30px; color: var(--navy); }
+.tf-thanks .big { font-size: 24px; margin: 2px 0 10px; }
+.tf-thanks .row { justify-content: center; margin-top: 18px; }
+.tf-thanks .btn { min-height: 48px; min-width: 150px; font-size: 16px; }
+.tf-tick { width: 72px; height: 72px; border-radius: 50%; background: var(--olive-soft); color: var(--olive-ink); display: inline-flex; align-items: center; justify-content: center; }
+.npskpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 640px) {
+  .tf-scale { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .tf-n { min-height: 46px; font-size: 17px; }
+  .npskpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* 5.7: Settings → Feedback form */
+.tfq-list { display: flex; flex-direction: column; gap: 8px; }
+.tfq-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: #fff; }
+.tfq-row.off { background: var(--line-2); }
+.tfq-row.off .tfq-text input { color: var(--muted); }
+.tfq-text { display: flex; flex-direction: column; gap: 6px; }
+.tfq-text input { width: 100%; border: 1px solid var(--line); border-radius: var(--r-sm); padding: 7px 9px; }
+input.gu { font-family: "Noto Sans Gujarati", "Nirmala UI", "Shruti", system-ui, sans-serif; }
+.tfq-ctl { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.tfq-ctl .check { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
+@media (max-width: 640px) { .tfq-row { grid-template-columns: 28px minmax(0, 1fr); } .tfq-ctl { grid-column: 2; flex-direction: row; flex-wrap: wrap; gap: 10px; } }

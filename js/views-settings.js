@@ -10,7 +10,7 @@
   var TABS = [
     ['beds', 'Beds', 'manage_lists'], ['groups', 'Report groups & units', 'manage_lists'], ['payment', 'Payment', 'manage_lists'],
     ['lists', 'Lists', 'manage_lists'], ['departments', 'Departments', 'manage_departments'], ['doctors', 'Doctors', 'manage_lists'],
-    ['mapping', 'Column mapping', 'manage_lists']
+    ['mapping', 'Column mapping', 'manage_lists'], ['tabletform', 'Feedback form', 'manage_lists']
   ];
 
   Views.settings = function (main, arg) {
@@ -26,7 +26,7 @@
     I.Api.call('getSettings').then(function (d) {
       S.settingsFull = d.settings;
       I.clear(box);
-      ({ beds: tabBeds, groups: tabGroups, payment: tabPayment, lists: tabLists, departments: tabDepartments, doctors: tabDoctors, mapping: tabMapping })[cur](box, d);
+      ({ beds: tabBeds, groups: tabGroups, payment: tabPayment, lists: tabLists, departments: tabDepartments, doctors: tabDoctors, mapping: tabMapping, tabletform: tabTabletForm })[cur](box, d);
     }).catch(function (e) { I.clear(box).appendChild(h('div', { class: 'msg err' }, I.errText(e))); });
   };
 
@@ -487,5 +487,72 @@
     box.appendChild(h('div', { class: 'card' }, h('h2', null, 'HIS column mapping'),
       h('p', { class: 'small muted' }, 'For each file: "signature" = headings that identify the file; "fields" = app field → accepted heading texts (first found wins; case, spaces and dots are ignored); "required" = fields without which the file is refused. Change only if HIS renames a column.'),
       ta, msg, h('div', { class: 'row', style: 'margin-top:8px' }, btn)));
+  }
+
+  /* ---------- 5.7: Discharge Feedback (Tablet) form ---------- */
+
+  /**
+   * Questions (English + Gujarati), order, shown / hidden, new questions, the NPS question and its bands.
+   * A question is hidden, never deleted, so the answers already given keep their question text.
+   */
+  function tabTabletForm(box, d) {
+    var f = JSON.parse(JSON.stringify(d.settings.tablet_form));
+    var list = h('div', { class: 'tfq-list' });
+    var det = h('input', { type: 'number', min: 0, max: 8, value: f.detractor_max });
+    var pas = h('input', { type: 'number', min: 1, max: 9, value: f.passive_max });
+    var bandNote = h('p', { class: 'small muted' });
+    var sEn = h('input', { type: 'text', value: f.suggestions_en || '' });
+    var sGu = h('input', { type: 'text', value: f.suggestions_gu || '', class: 'gu' });
+    var closing = h('input', { type: 'text', value: f.closing || '', maxlength: 60 });
+    function bands() {
+      var a = Number(det.value), b = Number(pas.value);
+      bandNote.textContent = 'Detractor 0–' + a + ' (Negative) · Passive ' + (a + 1) + '–' + b + ' (Neutral) · Promoter ' + (b + 1) + '–10 (Positive). NPS = % Promoters − % Detractors.';
+    }
+    det.addEventListener('input', bands); pas.addEventListener('input', bands); bands();
+    function render() {
+      I.clear(list);
+      f.questions.forEach(function (q, i) {
+        var en = h('input', { type: 'text', value: q.en, maxlength: 200, 'aria-label': 'Question ' + (i + 1) + ' in English', oninput: function () { q.en = en.value; } });
+        var gu = h('input', { type: 'text', value: q.gu || '', maxlength: 200, class: 'gu', placeholder: 'Gujarati (optional)', 'aria-label': 'Question ' + (i + 1) + ' in Gujarati', oninput: function () { q.gu = gu.value; } });
+        var on = h('input', { type: 'checkbox', checked: q.on !== false, onchange: function () { q.on = on.checked; } });
+        var nps = h('input', { type: 'radio', name: 'tfnps', checked: f.nps_key === q.key, onchange: function () { if (nps.checked) { f.nps_key = q.key; q.on = true; render(); } } });
+        list.appendChild(h('div', { class: 'tfq-row' + (q.on === false ? ' off' : '') },
+          h('span', { class: 'tf-no' }, String(i + 1)),
+          h('div', { class: 'tfq-text' }, en, gu),
+          h('div', { class: 'tfq-ctl' },
+            h('label', { class: 'check small' }, on, ' Shown'),
+            h('label', { class: 'check small' }, nps, ' NPS question'),
+            h('span', null,
+              h('button', { class: 'btn small', disabled: i === 0 ? 'disabled' : null, 'aria-label': 'Move up', onclick: function () { f.questions.splice(i - 1, 0, f.questions.splice(i, 1)[0]); render(); } }, '▲'),
+              h('button', { class: 'btn small', disabled: i === f.questions.length - 1 ? 'disabled' : null, 'aria-label': 'Move down', onclick: function () { f.questions.splice(i + 1, 0, f.questions.splice(i, 1)[0]); render(); } }, '▼')))));
+      });
+    }
+    render();
+    var addBtn = h('button', { class: 'btn', onclick: function () {
+      f.questions.push({ key: 'q_' + Date.now().toString(36), en: '', gu: '', on: true });
+      render();
+      var last = list.lastChild && list.lastChild.querySelector('input');
+      if (last) last.focus();
+    } }, I.icon('plus', 16), 'Add question');
+    var saveBtn = h('button', { class: 'btn primary', onclick: function () {
+      var v = Object.assign({}, f, { questions: f.questions.filter(function (q) { return q.en.trim() || !/^q_/.test(q.key) || q.gu.trim(); }),
+        detractor_max: Number(det.value), passive_max: Number(pas.value), suggestions_en: sEn.value, suggestions_gu: sGu.value, closing: closing.value });
+      save('tablet_form', v, saveBtn).then(function () { S.boot.settings.tablet_form = S.settingsFull.tablet_form; I.Store.set('boot.' + S.branchId, S.boot); });
+    } }, 'Save');
+    var saveTop = h('button', { class: 'btn primary', onclick: function () { saveBtn.click(); } }, 'Save');
+    box.appendChild(h('div', { class: 'card' }, h('h2', null, 'Discharge Feedback (Tablet): questions'),
+      h('p', { class: 'small muted' }, 'Each question is scored 0 to 10 on the tablet. Untick "Shown" to stop asking a question: its old answers stay in the reports. ' +
+        'The NPS question must stay shown; the patient must answer it.'),
+      list, h('div', { class: 'row', style: 'margin-top:10px' }, addBtn, saveTop)));
+    box.appendChild(h('div', { class: 'card form' }, h('h2', null, 'NPS bands and other text'),
+      h('div', { class: 'formgrid' },
+        h('label', { class: 'f' }, h('span', null, 'Detractor: 0 up to'), det),
+        h('label', { class: 'f' }, h('span', null, 'Passive: up to'), pas)),
+      bandNote,
+      h('div', { class: 'formgrid' },
+        h('label', { class: 'f wide' }, h('span', null, 'Last box (English)'), sEn),
+        h('label', { class: 'f wide' }, h('span', null, 'Last box (Gujarati)'), sGu),
+        h('label', { class: 'f wide' }, h('span', null, 'Closing line'), closing)),
+      saveBtn));
   }
 })();

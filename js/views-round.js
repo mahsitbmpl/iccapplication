@@ -252,7 +252,7 @@
    */
   var activePad = null;
   window.addEventListener('resize', function () { if (activePad) activePad(); });
-  function sigPad(initial) {
+  function sigPad(initial, title) {
     var canvas = h('canvas', { class: 'sigcanvas', 'aria-label': 'Signature box. Sign here with the pen.' });
     var finger = I.Store.get('sigFinger', false);
     var fingerBox = h('input', { type: 'checkbox', checked: finger, onchange: function () { finger = fingerBox.checked; I.Store.set('sigFinger', finger); } });
@@ -309,7 +309,7 @@
     if (initial) { var im = new Image(); im.onload = function () { initImg = im; redraw(); }; im.src = initial; }
     var clearBtn = h('button', { type: 'button', class: 'btn small', onclick: function () { strokes = []; initImg = null; redraw(); } }, 'Clear');
     var el = h('div', { class: 'sigwrap' },
-      h('div', { class: 'row between' }, h('h3', null, I.icon('pen', 16), ' Relative\'s signature'), clearBtn),
+      h('div', { class: 'row between' }, h('h3', null, I.icon('pen', 16), ' ' + (title || 'Relative\'s signature')), clearBtn),
       h('div', { class: 'sigbox' }, canvas, hint),
       h('label', { class: 'small muted sigfinger' }, fingerBox, ' Sign with finger (only on a tablet without a pen)'));
     activePad = resize;
@@ -548,4 +548,5 @@
   }
   Views._roundExcel = downloadExcel;
   Views._roundDialog = function (p, day, onDone) { roundDialog(p, day, onDone, false); };
+  Views._sigPad = sigPad;                       // 5.7: also used by the Discharge Feedback (Tablet) form
 })();

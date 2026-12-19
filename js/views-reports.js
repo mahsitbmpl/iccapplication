@@ -63,8 +63,9 @@
         tile('Bed occupancy', r.occupancy, '', function () { I.go('patients/inhouse'); }),
         tile('Staying now', r.stayTotal, '', function () { I.go('patients/inhouse'); }),
         tile('Active feedback', s.active.total, s.active.neg ? s.active.neg + ' negative' : '', rec('active_feedback')),
-        tile('Discharge calls', s.discharge.total, s.discharge.neg ? s.discharge.neg + ' negative' : '', rec('discharge_call')),
-        tile('Tablet feedback', s.tablet.total, s.tablet.neg ? s.tablet.neg + ' negative' : '', function () { I.go('tablet'); })));
+        tile('Discharge Feedback Calls', s.discharge.total, s.discharge.neg ? s.discharge.neg + ' negative' : '', rec('discharge_call')),
+        tile('Discharge Feedback (Tablet)', s.tablet.total, s.tablet.neg ? s.tablet.neg + ' negative' : '', function () { I.go('tablet'); }),
+        npsTile(s.tablet)));
       // census
       var rows = r.groups.map(function (g) {
         var l = r.lines.groups[g.name] || {};
@@ -84,8 +85,8 @@
           cats.map(function (c) { return pts({ quick: 'adm', cat: c[1], title: c[0] + ' · admitted on ' + dmy(D) }); }).concat([function () { I.go('er/ipd/all'); }])));
       var right = h('div', { class: 'card' }, h('h2', null, 'Feedback'),
         table(['', 'Total', 'Positive', 'Negative', 'Others'], [
-          ['Active Feedback', s.active.total, s.active.pos, s.active.neg, ''], ['Discharge calls', s.discharge.total, s.discharge.pos, s.discharge.neg, s.discharge.others],
-          ['Tablet Feedback', s.tablet.total, s.tablet.pos, s.tablet.neg, ''], ['Night IPD & OPD', s.night.total, s.night.pos, s.night.neg, s.night.others],
+          ['Active Feedback', s.active.total, s.active.pos, s.active.neg, ''], ['Discharge Feedback Calls', s.discharge.total, s.discharge.pos, s.discharge.neg, s.discharge.others],
+          ['Discharge Feedback (Tablet)', s.tablet.total, s.tablet.pos, s.tablet.neg, s.tablet.others || ''], ['Night IPD & OPD', s.night.total, s.night.pos, s.night.neg, s.night.others],
           ['Google Reviews', s.google.total, s.google.pos, s.google.neg, '']], '',
           [rec('active_feedback'), rec('discharge_call'), function () { I.go('tablet'); }, rec('night_ipd'), rec('google_review')]),
         h('h3', { class: 'small', style: 'margin:14px 0 4px' }, 'Other activity'),
@@ -153,6 +154,13 @@
     return wrap;
   };
 
+  /** 5.7: NPS of the Discharge Feedback (Tablet) forms (% Promoters - % Detractors). */
+  function npsTile(t) {
+    t = t || {};
+    var n = t.n || 0, v = n ? Math.round(((t.pro || 0) - (t.det || 0)) / n * 100) : '—';
+    return tile('NPS', v, n ? (t.pro || 0) + ' promoters · ' + (t.pas || 0) + ' passives · ' + (t.det || 0) + ' detractors' : 'no tablet forms', function () { I.go('tablet'); });
+  }
+
   function tile(label, n, sub, onClick) {
     return h(onClick ? 'button' : 'div', { class: 'tile' + (onClick ? ' tap' : ''), onclick: onClick || null }, h('div', { class: 'tn' }, String(n)), h('div', { class: 'tl' }, label), sub ? h('div', { class: 'ts' }, sub) : null);
   }
@@ -181,12 +189,14 @@
         [rec('google_review'), rec('pcc'), rec('wow'), rec('wow'), rec('wow'), rec('wow'), rec('wow'), rec('wow'), rec('loyalty'), rec('video_feedback'), rec('lead_homecare'),
           rec('lead_campaign'), rec('training'), rec('dama_dor'), rec('dama_dor'), rec('special_activity')]));
       var ft = m.feedbackTotals, all = m.feedbackAll;
-      var FT_KIND = { 'Active Feedback': 'active_feedback', 'Google reviews': 'google_review', 'Discharge Feedbacks': 'discharge_call',
+      var FT_KIND = { 'Active Feedback': 'active_feedback', 'Google reviews': 'google_review', 'Discharge Feedback Calls': 'discharge_call',
         'Night IP Feedbacks': 'night_ipd', 'Night OP Feedbacks': 'night_opd' };
       var fb = h('div', { class: 'card' }, h('h2', null, 'Total feedback'), table(['Type of feedback', 'Total', 'Positive', 'Negative', 'Others'],
         Object.keys(ft).map(function (k) { return [k, ft[k].total, ft[k].pos, ft[k].neg, ft[k].others]; }).concat([['Total Feedback', all.total, all.pos, all.neg, all.others]]), '',
         Object.keys(ft).map(function (k) { return FT_KIND[k] ? rec(FT_KIND[k]) : /tablet/i.test(k) ? function () { I.go('tablet'); } : function () { I.go('feedback'); }; })
           .concat([function () { I.go('feedback'); }])));
+      box.appendChild(h('div', { class: 'tiles' }, npsTile(m.summary && m.summary.tablet),
+        tile('Discharge Feedback (Tablet)', (m.summary && m.summary.tablet.total) || 0, 'forms this month', function () { I.go('tablet'); })));
       box.appendChild(h('div', { class: 'cols' }, dash, fb));
       var max = m.departments.reduce(function (n, d) { return Math.max(n, d.total); }, 1);
       var dep = h('div', { class: 'card' }, h('h2', null, 'Negative feedback by department'),
@@ -425,7 +435,7 @@
       box.appendChild(robotCard());
       box.appendChild(h('div', { class: 'card' }, h('h2', null, 'Automatic jobs'),
         table(['Job', 'Last run', 'Result'], [job('Nightly (02:00): reports saved, archive, backup', x.jobs.nightly), job('Backup', x.jobs.backup),
-          job('Daily mail (18:00)', x.jobs.daily), job('Weekly mail (Monday 09:00)', x.jobs.weekly), ['Mail sender (every 5 min)', x.jobs.mailCheck || 'not yet', '']]),
+          job('Daily mail (18:00)', x.jobs.daily), job('Weekly mail (Monday 09:00)', x.jobs.weekly), job('Monthly mail (1st, 10:00)', x.jobs.monthly), ['Mail sender (every 5 min)', x.jobs.mailCheck || 'not yet', '']]),
         h('p', { class: 'small muted' }, 'Installed: ' + x.triggers.join(', ')),
         h('div', { class: 'rowbtns' },
           act('Back up now', function () { return I.Api.call('backupNow', {}).then(function (r) { return r.copied + ' spreadsheets copied to ICC App Data / Backups / ' + r.day; }); }),
