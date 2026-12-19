@@ -738,6 +738,8 @@
         });
         card.appendChild(ub);
       }
+      if (r.backDated && r.backDated.length) card.appendChild(h('div', { class: 'msg ok small' }, 'Discharges entered late in HIS for ' +
+        r.backDated.join(', ') + ': the figures of ' + (r.backDated.length > 1 ? 'those days' : 'that day') + ' were updated.'));
       if (r.tempMerged) card.appendChild(h('div', { class: 'msg ok small' }, r.tempMerged + ' temporary card(s) joined their HIS record' +
         (r.tempMergedList && r.tempMergedList.length ? ' (' + r.tempMergedList.map(function (x) { return x.from + ' → ' + x.to; }).join(', ') + ', matched by UMR No)' : '') + '.'));
       if (r.recordsLinked) card.appendChild(h('div', { class: 'msg ok small' }, r.recordsLinked + ' Night OPD / LAMA record(s) made before admission are now on the patient card (matched by UHID).'));
