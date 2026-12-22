@@ -735,3 +735,5 @@ input.gu { font-family: "Noto Sans Gujarati", "Nirmala UI", "Shruti", system-ui,
 .tfq-ctl { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .tfq-ctl .check { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
 @media (max-width: 640px) { .tfq-row { grid-template-columns: 28px minmax(0, 1fr); } .tfq-ctl { grid-column: 2; flex-direction: row; flex-wrap: wrap; gap: 10px; } }
+
+.pickscroll { max-height: 50vh; overflow: auto; margin-top: 8px; }

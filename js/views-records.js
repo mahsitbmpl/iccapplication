@@ -58,6 +58,15 @@
     var sub = h('div', { class: 'sub' }, 'Loading…');
     main.appendChild(h('div', { class: 'pagehead' }, h('div', null, h('h1', null, kind ? h('a', { href: '#/records', class: 'backlink' }, I.icon('back', 18)) : null,
       kind ? ' ' + ((formDef(kind) || {}).label || kind) : 'ICC Records'), sub)));
+    // 5.7.1: records are added here too
+    var redo = function () { I.swrClear(); load(); };
+    var addable = Views._addKinds().filter(function (d) { return !kind || d.kind === kind; });
+    if (addable.length) main.lastChild.appendChild(h('button', { class: 'btn primary', onclick: function () {
+      if (kind) { Views._addRecord(kind, redo); return; }
+      var m, chips = h('div', { class: 'chips' });
+      addable.forEach(function (d) { chips.appendChild(h('button', { class: 'chip', onclick: function () { m.close(); Views._addRecord(d.kind, redo); } }, '+ ' + Views._label(d.kind))); });
+      m = I.modal('Add record', chips, [{ label: 'Cancel' }]);
+    } }, I.icon('plus', 16), kind ? 'Add ' + Views._label(kind) : 'Add record'));
     var xl = kind ? h('button', { class: 'btn' }, I.icon('file', 16), 'Excel') : null;
     main.appendChild(Views._rangeBar(r.from, r.to, function (f, t) { setRange(f, t); I.clear(main); Views.records(main, arg); }, xl));
     var box = h('div');

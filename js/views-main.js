@@ -406,6 +406,7 @@
   function patientRow(o) {
     var badges = [];
     if (o.status !== 'IN') badges.push(h('span', { class: 'badge grey' }, 'Discharged ' + I.fmtD(o.dis_dt)));
+    if (o.status !== 'IN' && o.dtype && o.dtype !== 'Discharge') badges.push(h('span', { class: 'badge bad' }, o.dtype));   // DAMA, DOR, Expired
     if (o.flags && o.flags.indexOf('V') >= 0) badges.push(h('span', { class: 'badge warn' }, 'VIP'));
     if (o.flags && o.flags.indexOf('R') >= 0) badges.push(h('span', { class: 'badge' }, 'Repeat'));
     if (o.flags && o.flags.indexOf('M') >= 0) badges.push(h('span', { class: 'badge warn' }, 'Waiting for HIS'));
@@ -466,6 +467,7 @@
         h('div', { class: 'pt-ids' }, h('span', null, 'IP ' + p.admn_no), h('span', null, 'UMR ' + p.umr_no), p.fields.consultant.value ? h('span', null, p.fields.consultant.value) : null),
         h('div', null,
           h('span', { class: 'badge ' + (p.status === 'IN' ? 'ok' : 'grey') }, p.status === 'IN' ? 'In-house' : 'Discharged ' + p.dis_dt_f),
+          p.status !== 'IN' && p.fields.discharge_type.value && p.fields.discharge_type.value !== 'Discharge' ? h('span', { class: 'badge bad' }, p.fields.discharge_type.value) : null,
           b.vip ? h('span', { class: 'badge warn' }, 'VIP') : null,
           b.readmission ? h('span', { class: 'badge bad' }, 'Re-admission (' + b.readmissionDays + ' days)') : (b.repeat ? h('span', { class: 'badge' }, 'Repeat admission') : null),
           h('span', { class: 'badge navy' }, b.payment_cat || 'Payment: unassigned'),

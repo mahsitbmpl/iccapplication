@@ -26,6 +26,8 @@
   function me() { return S.profile.user; }
   function isManager() { return !!(S.boot && S.boot.manager); }
   function canChange(rec) { return isManager() || rec.uid === me().user_id || (!rec.uid && rec.u === (me().display_name || me().username)); }
+  /** 5.7.1: DAMA/DOR made from HIS, waiting for reason and details: anyone with the DAMA/DOR tick can fill it. */
+  function waitsDetails(rec) { return rec.k === 'dama_dor' && rec.data && rec.data.auto && !rec.data.filled; }
   function settings() { return S.boot.settings; }
   function groups() { return (settings().report_groups || []).map(function (g) { return g.name; }); }
 
@@ -59,6 +61,7 @@
         (rec.data && rec.data.cmp ? rec.data.cmp + ' · ' : '') + lab));
     }
     if (rec.k === 'dama_dor') {
+      if (waitsDetails(rec)) out.push(h('span', { class: 'badge warn' }, 'Details pending'));
       if (s === 'open') out.push(h('span', { class: 'badge warn' }, 'Not discharged yet'));
       if (s === 'closed') out.push(h('span', { class: 'badge grey' }, 'Discharged' + (rec.dod ? ' ' + rec.dod : '')));
       if (s === 'stayed') out.push(h('span', { class: 'badge ok' }, 'Counselled and stayed'));
@@ -478,7 +481,9 @@
     var editable = def && rec.k !== 'discharge_call' && rec.k !== 'complaint' && !cmp && canChange(rec) && !(patient && patient.fromHistory);
     if (editable) {
       acts.unshift({ label: 'Remove', danger: true, onClick: function () { removeRecord(rec, onChange); return true; } });
-      if (!round) acts.push({ label: 'Change', primary: true, onClick: function () { openForm({ kind: rec.k, rec: rec, patient: patient, onSaved: onChange }); return true; } });
+    }
+    if ((editable && !round) || (def && waitsDetails(rec) && I.can('dama_dor_lama') && !(patient && patient.fromHistory))) {
+      acts.push({ label: waitsDetails(rec) ? 'Add details' : 'Change', primary: true, onClick: function () { openForm({ kind: rec.k, rec: rec, patient: patient, onSaved: onChange }); return true; } });
     }
     // Version 5.3: ICC marks feedback resolved later (no new signature).
     var resPerm = rec.k === 'google_review' ? 'google_reviews' : rec.k === 'discharge_call' ? 'discharge_calls' : 'active_feedback';
@@ -513,6 +518,64 @@
       } }
     ]);
   }
+
+  function liveDama(p) {
+    return (p.acts || []).filter(function (a) { return a.k === 'dama_dor' && a.data && a.data.outcome !== 'Counselled and stayed'; })[0] || null;
+  }
+
+  /** 5.7.1: kinds this user can add from ICC Records. */
+  Views._addKinds = function () {
+    return ((S.boot.forms && S.boot.forms.forms) || []).filter(function (d) { return !d.retired && I.can(d.perm); });
+  };
+
+  /** 5.7.1: add a record from ICC Records: choose the patient (in-house or discharged), then the same form as on the card. */
+  Views._addRecord = function (kind, onDone) {
+    var def = formDef(kind);
+    if (!def) return;
+    if (def.scope !== 'patient' && def.scope !== 'either') { openForm({ kind: kind, onSaved: onDone }); return; }
+    var isCall = kind === 'discharge_call';
+    var q = h('input', { type: 'search', placeholder: 'Search name, bed, IP No', 'aria-label': 'Search patient' });
+    var ul = h('ul', { class: 'reclist' }), err = h('div');
+    var m;
+    function pick(o) {
+      I.clear(err).appendChild(h('div', { class: 'muted' }, h('span', { class: 'spin' }), ' Opening…'));
+      I.Api.call('getPatient', { admn_no: o.admn_no }).then(function (p) {
+        S.patients[p.admn_no] = p;
+        m.close();
+        if (isCall) { callDialog(p.admn_no, p, onDone); return; }
+        var rec = kind === 'dama_dor' ? liveDama(p) : null;
+        if (rec && !waitsDetails(rec)) { showRecord(rec, onDone, p); return; }
+        openForm({ kind: kind, patient: p, rec: rec, onSaved: function (d) { if (d && onDone) onDone(d); } });
+      }).catch(function (e) { I.clear(err).appendChild(h('div', { class: 'msg err' }, I.errText(e))); });
+    }
+    function draw() {
+      var words = q.value.trim().toLowerCase().split(/\s+/).filter(String);
+      var dt = function (o) { return /^(DAMA|DOR)$/i.test(o.dtype || ''); };
+      var list = I.indexObjects().filter(function (o) {
+        if (isCall && o.status === 'IN') return false;
+        return words.every(function (w) { return o._s.indexOf(w) >= 0; });
+      }).sort(function (a, b) {
+        if (kind === 'dama_dor' && dt(a) !== dt(b)) return dt(a) ? -1 : 1;
+        var da = a.status === 'IN' ? 0 : a.dis_dt, db = b.status === 'IN' ? 0 : b.dis_dt;
+        if (!da !== !db) return (!da ? -1 : 1);
+        if (da !== db) return db - da;
+        return String(a.bed).localeCompare(String(b.bed), undefined, { numeric: true });
+      }).slice(0, 40);
+      I.clear(ul);
+      if (!list.length) ul.appendChild(h('li', { class: 'muted' }, 'No patient found.'));
+      list.forEach(function (o) {
+        ul.appendChild(h('li', { tabindex: 0, onclick: function () { pick(o); }, onkeydown: function (e) { if (e.key === 'Enter') pick(o); } },
+          h('div', { class: 'recmain' }, h('span', { class: 'bed' }, o.bed || '—'), h('span', { class: 'rectext' }, o.name, h('span', { class: 'small muted' }, ' · ' + o.admn_no)),
+            h('span', { class: 'badge ' + (o.status === 'IN' ? 'ok' : dt(o) ? 'bad' : 'grey') }, o.status === 'IN' ? 'In-house' : (o.dtype || 'Discharged') + ' ' + I.fmtD(o.dis_dt)))));
+      });
+    }
+    var t = null;
+    q.addEventListener('input', function () { clearTimeout(t); t = setTimeout(draw, 120); });
+    draw();
+    var btns = [{ label: 'Cancel' }];
+    if (def.scope === 'either') btns.push({ label: 'No patient (on floor)', onClick: function () { openForm({ kind: kind, onSaved: onDone }); return true; } });
+    m = I.modal('Add ' + label(kind), h('div', null, h('div', { class: 'searchbox' }, I.icon('search', 16), q), err, h('div', { class: 'pickscroll' }, ul)), btns);
+  };
 
   Views._showRecord = showRecord;
   Views._openForm = openForm;
@@ -552,8 +615,11 @@
       }
       var def = formDef(k);
       if (!def || !I.can(def.perm) || hist || def.retired) return;
-      if (k === 'dama_dor' && p.status !== 'IN') return;
-      add.appendChild(h('button', { class: 'chip add', 'data-kind': k, onclick: function () { openForm({ kind: k, patient: p, onSaved: onChange }); } }, '+ ' + def.label));
+      // 5.7.1: DAMA/DOR also after the discharge; the record made from HIS is opened, not doubled.
+      var damaRec = k === 'dama_dor' ? liveDama(p) : null;
+      if (damaRec && !waitsDetails(damaRec)) return;
+      add.appendChild(h('button', { class: 'chip add', 'data-kind': k, onclick: function () { openForm({ kind: k, patient: p, rec: damaRec, onSaved: onChange }); } },
+        damaRec ? 'Add ' + damaRec.data.type + ' details' : '+ ' + def.label));
     });
     // 5.4: the 3 records this person adds most come first, as bigger buttons.
     var use = I.Store.get('formuse.' + (S.profile ? S.profile.user.user_id : ''), {});
@@ -605,7 +671,7 @@
     var def = formDef('discharge_call');
     var body = h('div', null, h('span', { class: 'spin' }));
     var form = null, err = h('div'), altUsed = { v: false };
-    var m = I.modal('Discharge call', body, [
+    var m = I.modal('Discharge Feedback Call', body, [
       { label: 'Cancel' },
       { label: 'Save result', primary: true, onClick: function () {
         if (!form) return false;

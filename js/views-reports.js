@@ -90,7 +90,7 @@
           ['Google Reviews', s.google.total, s.google.pos, s.google.neg, '']], '',
           [rec('active_feedback'), rec('discharge_call'), function () { I.go('tablet'); }, rec('night_ipd'), rec('google_review')]),
         h('h3', { class: 'small', style: 'margin:14px 0 4px' }, 'Other activity'),
-        table(['', 'Count'], [['DAMA / DOR (avoidable)', s.dama.total + ' (' + s.dama.avoidable + ')'], ['LAMA (avoidable)', s.lama.total + ' (' + s.lama.avoidable + ')'],
+        table(['', 'Count'], [['DAMA / DOR (avoidable)', s.dama.total + ' (' + s.dama.avoidable + ')' + (s.dama.pending ? ' · ' + s.dama.pending + ' reason pending' : '')], ['LAMA (avoidable)', s.lama.total + ' (' + s.lama.avoidable + ')'],
           ['108 Ambulance', s.ambulance.total], ['Care Coach today / tomorrow', s.careCoach.today + ' / ' + s.careCoach.tomorrow], ['Wow Moment', s.wow],
           ['Video Feedback', s.video], ['Loyalty Card', s.loyalty], ['PCC', s.pcc], ['Homecare / Campaign / Success Story leads', s.homecare + ' / ' + s.campaign + ' / ' + s.success],
           ['Complaints raised', s.complaints]], '',
