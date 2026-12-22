@@ -57,14 +57,16 @@
     var r = range();
     var sub = h('div', { class: 'sub' }, 'Loading…');
     main.appendChild(h('div', { class: 'pagehead' }, h('div', null, h('h1', null, kind ? h('a', { href: '#/records', class: 'backlink' }, I.icon('back', 18)) : null,
-      kind ? ' ' + ((formDef(kind) || {}).label || kind) : 'ICC Records'), sub)));
+      kind ? ' ' + Views._label(kind) : 'ICC Records'), sub)));
     // 5.7.1: records are added here too
     var redo = function () { I.swrClear(); load(); };
     var addable = Views._addKinds().filter(function (d) { return !kind || d.kind === kind; });
+    if (I.can('active_feedback') && (!kind || kind === 'tablet')) addable.push({ kind: 'tablet' });       // 5.8: opens the tablet form
+    var addOne = function (k) { if (k === 'tablet') I.go('tabletform'); else Views._addRecord(k, redo); };
     if (addable.length) main.lastChild.appendChild(h('button', { class: 'btn primary', onclick: function () {
-      if (kind) { Views._addRecord(kind, redo); return; }
+      if (kind) { addOne(kind); return; }
       var m, chips = h('div', { class: 'chips' });
-      addable.forEach(function (d) { chips.appendChild(h('button', { class: 'chip', onclick: function () { m.close(); Views._addRecord(d.kind, redo); } }, '+ ' + Views._label(d.kind))); });
+      addable.forEach(function (d) { chips.appendChild(h('button', { class: 'chip', onclick: function () { m.close(); addOne(d.kind); } }, '+ ' + Views._label(d.kind))); });
       m = I.modal('Add record', chips, [{ label: 'Cancel' }]);
     } }, I.icon('plus', 16), kind ? 'Add ' + Views._label(kind) : 'Add record'));
     var xl = kind ? h('button', { class: 'btn' }, I.icon('file', 16), 'Excel') : null;
@@ -125,8 +127,8 @@
     if (xl) xl.addEventListener('click', function () {
       if (!data || !data.rows) return;
       xl.disabled = true;
-      var def = formDef(kind) || { fields: [] };
-      var fields = def.fields.filter(function (f) { return ['occupations', 'sdpe'].indexOf(f.t) < 0; });
+      var def = formDef(kind) || { fields: kind === 'tablet' ? [{ k: 'nps', l: 'NPS' }, { k: 'score', l: 'Score' }, { k: 'feedback', l: 'Feedback' }] : [] };
+      var fields = def.fields.filter(function (f) { return ['occupations', 'sdpe'].indexOf(f.t) < 0 && !f.old; });
       var head = ['Sr No', 'Date', 'Time', 'Patient', 'IP No', 'UMR / UHID', 'Bed', 'Floor', 'Unit'].concat(fields.map(function (f) { return f.l; }))
         .concat(['Positive/Negative', 'Department', 'By']);
       var val = function (v) { return v === undefined || v === null ? '' : Array.isArray(v) ? v.join(', ') : typeof v === 'object' ? '' : v; };

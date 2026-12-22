@@ -239,6 +239,16 @@
       listEditor([{ key: 'text', label: 'Outcome' }, { key: 'reached', label: 'Reached', type: 'check' }, { key: 'retry', label: 'Try again', type: 'check' },
         { key: 'needs_nps', label: 'NPS needed', type: 'check' }], st.call_outcomes,
         function (rows, btn) { save('call_outcomes', rows.filter(function (r) { return r.text; }), btn); })));
+    if (I.can('manage_users')) {
+      var cs = h('textarea', { rows: 5, 'data-k': 'call_staff' }, (st.call_staff || []).join('\n'));
+      var bcs = h('button', { class: 'btn primary', onclick: function () {
+        save('call_staff', cs.value.split('\n').map(function (x) { return x.trim(); }).filter(String), bcs)
+          .then(function () { S.boot.settings.call_staff = S.settingsFull.call_staff; I.Store.set('boot.' + S.branchId, S.boot); });
+      } }, 'Save');
+      box.appendChild(h('div', { class: 'card' }, h('h2', null, 'Discharge Feedback Calls: "Call done by" names'),
+        h('p', { class: 'small muted' }, 'One name per line. Only the Admin can change this list; staff choose a name when they save a call.'),
+        h('label', { class: 'f' }, h('span', null, 'Names'), cs), bcs));
+    }
     var poolDays = h('input', { type: 'number', min: 1, max: 60, value: st.call_pool_days });
     var tries = h('input', { type: 'number', min: 1, max: 10, value: st.call_max_tries });
     var pendDays = h('input', { type: 'number', min: 0, max: 30, value: st.dama_pending_days });
@@ -247,7 +257,7 @@
         .then(function () { return save('dama_pending_days', Number(pendDays.value)); });
     } }, 'Save');
     box.appendChild(h('div', { class: 'card' }, h('h2', null, 'Calls and pending rules'),
-      h('label', { class: 'f' }, h('span', null, 'Patients discharged in the last this many days are in the call pool'), poolDays),
+      h('label', { class: 'f' }, h('span', null, 'Reminder of calls still pending from this many earlier days'), poolDays),
       h('label', { class: 'f' }, h('span', null, 'Not reachable: tries before the call is closed'), tries),
       h('label', { class: 'f' }, h('span', null, 'DAMA/DOR still in house after this many days goes to the Manager pending list'), pendDays), b3));
 

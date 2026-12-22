@@ -236,13 +236,13 @@
 
   function dischargeFb(c) {
     return log('Discharge Feedback', ['S NO', 'DOA', 'UMR  NO', 'PATIENT NAME', 'Doctor Name', 'DOD', 'BED NO', 'ADDRESS', 'MOBILE', 'Feedback',
-      'NPS (0-10)', 'Positive / Negative', 'Department', 'Action plan'], c.by('discharge_call').filter(function (r) { return r.data.final === 'Y'; }), function (r) {
+      'NPS (0-10)', 'Positive / Negative', 'Department', 'Action plan', 'Call done by'], c.by('discharge_call').filter(function (r) { return r.data.final === 'Y'; }), function (r) {
       var s = c.snap(r), p = c.p(r) || {}, d = r.data;
       var fb = d.feedback || '';
       if (r.s === 'failed' || !fb) fb = [d.outcome, fb].filter(String).join(': ');
       return [msDmy(p.admn_dt || s.admn_dt), r.umr, r.name, s.consultant, msDmy(p.dis_dt || s.dis_dt), s.bed, p.address, p.mobile, fb, d.nps,
-        r.st || 'Others', r.dep, d.action_plan];
-    }, [6, 12, 16, 24, 20, 12, 8, 30, 14, 50, 8, 12, 20, 30]);
+        r.st || 'Others', r.dep, d.action_plan, d.called_by || r.u];
+    }, [6, 12, 16, 24, 20, 12, 8, 30, 14, 50, 8, 12, 20, 30, 18]);
   }
 
   function nightIpd(c, day) {
@@ -500,17 +500,17 @@
     var head = ['Sr No', 'Date', 'ER In Time', 'Shift', 'Patient Name', 'Age', 'Sex', 'Contact No', 'MR No', 'IP No (if admitted)', 'Residency Area',
       'Arrival Mode', '108 Call No', 'Referred By (Doctor / Hospital)', 'How Patient Came to Know', 'Case Type', 'Diagnosis', 'Triage', 'MLC', 'Payer',
       'ER Duty Doctor', 'Consulting Doctor', 'Outcome', 'Bed No', 'ER Out Time', 'ER TAT (min)', 'LAMA / DAMA / Refer Reason', 'Counselling By',
-      'Referred To (Hospital)', 'Bill Amount (₹)', 'Follow-up Call', 'Follow-up Feedback', 'Remarks'];
+      'Referred To (Hospital)', 'Bill Amount (₹)', 'Follow-up Call', 'Follow-up Feedback', 'Remarks', 'Feedback', 'Positive / Negative', 'Feedback By'];
     var rows = [['ER FOOTFALL TRACKER ' + monthYear(d.month + '-01') + ' (without SOCH and Chemo)'], head];
     // 5.5: SOCH and Chemo patients are not part of the footfall; they get their own sheets.
     d.rows.filter(function (v) { return v.grp !== 'SOCH' && v.grp !== 'Chemo'; }).forEach(function (v, i) {
       rows.push([i + 1, { t: 'n', v: Math.floor(serial(v.in_ts)), z: 'dd-mm-yyyy' }, erTime(v.in_ts), v.shift, v.name, v.age, v.sex, v.mobile, v.mr_no, v.admn_no,
         v.area, v.arrival_mode, v.call_108, v.referred_by, v.how_know, v.case_type, v.diagnosis, v.triage, v.mlc, v.payer, v.er_doctor, v.consultant,
         v.outcome, v.bed, erTime(v.out_ts), erTat(v), v.reason, v.counselled_by, v.referred_to, v.bill_amount === '' ? '' : Number(v.bill_amount),
-        v.fu_status, v.fu_note, v.remarks]);
+        v.fu_status, v.fu_note, v.remarks, v.fb_text, v.fb_sentiment, v.fb_by]);
     });
     var wb = window.XLSX.utils.book_new();
-    add(wb, 'ER FootFall Tracker', sheet(rows, [6, 11, 9, 7, 26, 6, 5, 13, 12, 12, 30, 18, 10, 26, 18, 18, 30, 10, 6, 14, 18, 24, 16, 8, 9, 8, 22, 16, 20, 10, 14, 30, 24]));
+    add(wb, 'ER FootFall Tracker', sheet(rows, [6, 11, 9, 7, 26, 6, 5, 13, 12, 12, 30, 18, 10, 26, 18, 18, 30, 10, 6, 14, 18, 24, 16, 8, 9, 8, 22, 16, 20, 10, 14, 30, 24, 40, 10, 18]));
     var V = window.Views, my = monthYear(d.month + '-01');
     var adm = function (v) { return ['Admitted - Ward', 'Admitted - ICU', 'Cath lab / OT'].indexOf(v.outcome) >= 0; };
     var all = d.rows.filter(function (v) { return v.grp !== 'SOCH' && v.grp !== 'Chemo'; });

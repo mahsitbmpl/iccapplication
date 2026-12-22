@@ -175,6 +175,7 @@
 
     var grid = h('div', { class: 'formgrid' });
     def.fields.forEach(function (f) {
+      if (f.old) return;                                   // no longer asked
       var req = f.req || def.allReq;
       var cur = initial(f);
       var el, field = h('label', { class: 'f' + (f.t === 'area' ? ' wide' : '') });
@@ -436,7 +437,7 @@
         var b = d.sigs[rec.data.sig];
         sigBox.appendChild(b ? h('img', { src: 'data:image/png;base64,' + b, alt: 'Signature of ' + rec.data.signer, width: 240, height: 80 }) : h('span', { class: 'muted small' }, 'Signature picture not found.'));
       }).catch(function () { I.clear(sigBox).appendChild(h('span', { class: 'muted small' }, 'Signature not loaded (no connection).')); });
-    } else if (def) def.fields.forEach(function (f) { row(f.l, f.t === 'stars' && rec.data[f.k] !== '' ? starText(rec.data[f.k]) : rec.data[f.k]); });
+    } else if (def) def.fields.forEach(function (f) { if (f.old && f.k === 'department' && rec.dep) { row(f.l, rec.dep); return; } row(f.l, f.t === 'stars' && rec.data[f.k] !== '' ? starText(rec.data[f.k]) : rec.data[f.k]); });
     if (rec.data && rec.data.resolved) row('Resolved', rec.data.resolved + (rec.data.resolved_remark ? ': ' + rec.data.resolved_remark : '') + (rec.data.resolved_by ? ' · ' + rec.data.resolved_by + ' ' + I.fmtDT(rec.data.resolved_ts) : ''));
     if (rec.k === 'tablet' && rec.data.src === 'app') {
       // 5.7: form filled in the app: NPS, every answer with the question text of the form, comments, signature (Admin only)
@@ -678,6 +679,7 @@
         var v;
         try { v = form.read(); } catch (msg) { I.clear(err).appendChild(h('div', { class: 'msg err' }, String(msg))); return false; }
         v.data.alt = altUsed.v;
+        if (v.data.called_by) I.Store.set('callby', v.data.called_by);
         I.toast('Saving the call…');
         I.Api.call('callAction', { admn_no: admn, op: 'result', data: v.data }).then(function (d) {
           if (d.patient) S.patients[admn] = d.patient;
@@ -703,123 +705,102 @@
           altTel.length >= 10 ? h('a', { class: 'btn', href: 'tel:' + altTel, onclick: function () { altUsed.v = true; } }, I.icon('phone', 16), 'Alternate') : null),
         alt ? h('div', { class: 'small muted' }, 'Alternate contact: ' + alt) : null));
       body.appendChild(err);
-      form = buildForm({ def: def, snap: p.snap });
+      // 5.8: "Call done by" from the Admin's list; the last name used on this device is chosen.
+      var names = settings().call_staff || [], last = I.Store.get('callby', '');
+      def = Object.assign({}, def, { fields: def.fields.map(function (f) { return f.k === 'called_by' ? Object.assign({}, f, { req: names.length > 0 }) : f; }) });
+      form = buildForm({ def: def, snap: p.snap, values: { called_by: names.indexOf(last) >= 0 ? last : '' } });
+      if (!names.length) body.appendChild(h('div', { class: 'msg small' }, 'The Admin has not added the names for "Call done by" yet (Admin → Settings → Lists).'));
       form.el.querySelector('.formtop').style.display = 'none';
       body.appendChild(form.el);
     }).catch(function (e) { I.clear(body).appendChild(h('div', { class: 'msg err' }, I.errText(e))); });
   }
 
+  /* 5.8: every patient discharged in the chosen days with the state of the call. No duty, no "take". */
+  var CALL_ST = { pending: ['Call pending', 'warn'], retry: ['Not reached, try again', 'warn'], done: ['Call done', 'ok'], failed: ['Not reached (closed)', 'grey'] };
+
   Views.calls = function (main) {
-    main.appendChild(h('div', { class: 'pagehead' }, h('div', null, h('h1', null, 'Discharge Feedback Calls'),
-      h('div', { class: 'sub', id: 'callsub' }, 'Loading…'))));
-    var box = h('div');
-    main.appendChild(box);
-    var filter = sessionStorage.getItem('icc.callf') || 'mine';
-    function load() {
-      return I.swr('callPool', {}, function (d) { if (I.route().page === 'calls') draw(d); })
-        .catch(function (e) { I.clear(box).appendChild(h('div', { class: 'msg err' }, I.errText(e))); });
-    }
-    function draw(d) {
-      I.clear(box);
-      var mine = d.open.filter(function (x) { return x.assignedTo === d.me; });
-      var free = d.open.filter(function (x) { return !x.assignedTo; });
-      var sub = document.getElementById('callsub');
-      if (sub) sub.textContent = d.open.length + ' to call · ' + d.done.length + ' done today' + (d.later ? ' · ' + d.later + ' tomorrow' : '') + ' · discharged in the last ' + d.poolDays + ' days';
-      if (d.canManage) box.appendChild(dutyCard(d, load));
-      var chips = h('div', { class: 'chips' });
-      [['mine', 'My calls (' + mine.length + ')'], ['free', 'Not taken (' + free.length + ')'], ['all', 'All open (' + d.open.length + ')'], ['done', 'Done today (' + d.done.length + ')'],
-        ['range', 'Done from–to']].forEach(function (c) {
-        chips.appendChild(h('button', { class: 'chip' + (filter === c[0] ? ' on' : ''), onclick: function () { filter = c[0]; sessionStorage.setItem('icc.callf', filter); draw(d); } }, c[1]));
+    var sub = h('div', { class: 'sub' }, 'Loading…');
+    main.appendChild(h('div', { class: 'pagehead' }, h('div', null, h('h1', null, 'Discharge Feedback Calls'), sub)));
+    var due = shiftDay(today(), -Number(settings().call_after_days === undefined ? 2 : settings().call_after_days));
+    var from = h('input', { type: 'date', value: due, max: today(), 'aria-label': 'Discharged from' });
+    var to = h('input', { type: 'date', value: due, max: today(), 'aria-label': 'Discharged to' });
+    var quick = h('div', { class: 'chips quick' }), older = h('div'), kpis = h('div', { class: 'fbkpis callkpis' });
+    var q = h('input', { type: 'search', placeholder: 'Search name, mobile, IP No, bed', 'aria-label': 'Search calls' });
+    var list = h('div'), st = '', data = null;
+    main.appendChild(h('div', { class: 'card' }, h('div', { class: 'toolbar wrap' }, h('label', { class: 'f inline' }, h('span', null, 'Discharged from'), from),
+      h('label', { class: 'f inline' }, h('span', null, 'To'), to)), quick, older, kpis, h('div', { class: 'searchbox' }, I.icon('search', 16), q), list));
+    function set(a, b, state) { from.value = a; to.value = b; st = state || ''; load(); }
+    function drawQuick() {
+      I.clear(quick);
+      [['Calls of today (discharged ' + fmtDay(due).slice(0, 5) + ')', due, due], ['Yesterday\'s calls', shiftDay(due, -1), shiftDay(due, -1)], ['Last 7 days', shiftDay(due, -6), due],
+        ['Discharged today', today(), today()]].forEach(function (x) {
+        quick.appendChild(h('button', { class: 'chip' + (from.value === x[1] && to.value === x[2] ? ' on' : ''), onclick: function () { set(x[1], x[2]); } }, x[0]));
       });
-      // 5.5: calls finished between two dates (from the ICC records)
-      if (filter === 'range') {
-        var rb = h('div');
-        var rr = {};
-        try { rr = JSON.parse(sessionStorage.getItem('icc.callrange') || '{}'); } catch (e) { rr = {}; }
-        var listBox = h('div');
-        rb.appendChild(Views._rangeBar(rr.from || I.todayKey(), rr.to || I.todayKey(), function (f, t) {
-          sessionStorage.setItem('icc.callrange', JSON.stringify({ from: f, to: t })); draw(d);
-        }));
-        rb.appendChild(listBox);
-        box.appendChild(h('div', { class: 'card' }, chips, rb));
-        I.clear(listBox).appendChild(h('div', { class: 'muted' }, h('span', { class: 'spin' }), ' Loading…'));
-        I.swr('recordsView', { from: rr.from || I.todayKey(), to: rr.to || I.todayKey(), kind: 'discharge_call' }, function (x) {
-          I.clear(listBox);
-          listBox.appendChild(h('div', { class: 'small muted' }, x.rows.length + ' call(s) done'));
-          var ul2 = h('ul', { class: 'reclist' });
-          x.rows.forEach(function (rec) {
-            ul2.appendChild(h('li', { tabindex: 0, onclick: function () { showRecord(rec, function () { draw(d); }); } },
-              h('div', { class: 'recmain' }, h('span', { class: 'rectext' }, (rec.name || '') + (rec.admn ? ' (' + rec.admn + ')' : '') + ' · ' + (summary(rec.k, rec.data) || 'Discharge call')), stBadge(rec)),
-              h('div', { class: 'small muted' }, fmtDay(rec.d) + ' ' + I.t12(rec.ts) + ' · ' + rec.u)));
-          });
-          listBox.appendChild(ul2);
-        }).catch(function (e) { I.clear(listBox).appendChild(h('div', { class: 'msg err' }, I.errText(e))); });
-        return;
-      }
-      var list = filter === 'mine' ? mine : filter === 'free' ? free : filter === 'done' ? d.done : d.open;
-      var ul = h('ul', { class: 'list calllist' });
-      list.forEach(function (x) { ul.appendChild(callRow(x, d, load)); });
-      box.appendChild(h('div', { class: 'card' }, chips, list.length ? ul : h('p', { class: 'muted' },
-        filter === 'mine' ? 'No calls taken by you. Take one from "Not taken".' : 'Nothing here.')));
     }
+    function load() {
+      if (from.value > to.value) { var x = from.value; from.value = to.value; to.value = x; }
+      drawQuick();
+      var a = from.value, b = to.value;
+      I.clear(list).appendChild(h('div', { class: 'muted' }, h('span', { class: 'spin' }), ' Loading…'));
+      return I.swr('callList', { from: a, to: b }, function (d) { if (I.route().page === 'calls' || callsOnlyUser()) { if (from.value === a && to.value === b) { data = d; draw(); } } })
+        .catch(function (e) { I.clear(list).appendChild(h('div', { class: 'msg err' }, I.errText(e))); });
+    }
+    function reload() { I.swrClear(); load(); }
+    function draw() {
+      var c = data.count;
+      sub.textContent = 'Discharged ' + fmtDay(data.from) + (data.to !== data.from ? ' to ' + fmtDay(data.to) : '') + ' · ' + c.done + ' of ' + c.total + ' calls done · ' + c.pending + ' pending';
+      I.clear(older);
+      if (data.older.pending && data.from > data.older.to) older.appendChild(h('button', { class: 'msg warn callolder', onclick: function () { set(data.older.from, data.older.to, 'pending'); } },
+        I.icon('alert', 16), h('span', null, data.older.pending + ' call' + (data.older.pending > 1 ? 's' : '') + ' still pending from earlier days (discharged ' +
+          fmtDay(data.older.from).slice(0, 5) + ' to ' + fmtDay(data.older.to).slice(0, 5) + '). Show them.')));
+      I.clear(kpis);
+      [['', c.total, 'All patients', ''], ['pending', c.pending, 'Call pending', c.pending ? ' bad' : ''], ['done', c.done, 'Call done', c.done ? ' good' : ''], ['failed', c.failed, 'Not reached', '']].forEach(function (k) {
+        kpis.appendChild(h('button', { class: 'fbk' + k[3] + (st === k[0] ? ' on' : ''), 'aria-pressed': st === k[0] ? 'true' : 'false', onclick: function () { st = k[0]; draw(); } }, h('b', null, String(k[1])), h('span', null, k[2])));
+      });
+      drawList();
+    }
+    function drawList() {
+      if (!data) return;
+      I.clear(list);
+      var w = q.value.trim().toLowerCase();
+      var rows = data.rows.filter(function (x) {
+        var open = x.status === 'pending' || x.status === 'retry';
+        if (st && !(st === 'pending' ? open : x.status === st)) return false;
+        return !w || (x.name + ' ' + x.mobile + ' ' + x.admn + ' ' + x.umr + ' ' + x.bed).toLowerCase().indexOf(w) >= 0;
+      }).sort(function (a, b) {
+        var oa = a.status === 'pending' || a.status === 'retry' ? 0 : 1, ob = b.status === 'pending' || b.status === 'retry' ? 0 : 1;
+        return oa - ob || a.dis - b.dis;
+      });
+      if (!rows.length) { list.appendChild(h('p', { class: 'muted' }, data.rows.length ? 'Nothing here.' : 'No discharges on these days.')); return; }
+      var ul = h('ul', { class: 'list calllist' });
+      rows.forEach(function (x) { ul.appendChild(callRow(x, reload)); });
+      list.appendChild(ul);
+    }
+    from.addEventListener('change', function () { if (from.value) { if (to.value < from.value) to.value = from.value; load(); } });
+    to.addEventListener('change', function () { if (to.value) load(); });
+    q.addEventListener('input', drawList);
     load();
   };
 
-  function callRow(x, d, reload) {
+  function callsOnlyUser() { return !!(window.App && window.App.callsOnly && window.App.callsOnly()); }
+  function shiftDay(d, n) { return new Date(Date.parse(d + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10); }
+
+  function callRow(x, reload) {
     var tel = String(x.mobile || '').replace(/[^\d+]/g, '');
-    var done = x.status === 'done' || x.status === 'failed';
-    var right = h('div', { class: 'rowbtns' });
-    if (!done) {
-      if (!x.assignedTo) right.appendChild(h('button', { class: 'btn small', onclick: function (e) { e.stopPropagation(); act(x.admn, 'take', reload); } }, 'Take'));
-      else if (x.assignedTo === d.me) {
-        if (tel.length >= 10) right.appendChild(h('a', { class: 'btn small primary', href: 'tel:' + tel, onclick: function (e) { e.stopPropagation(); } }, I.icon('phone', 14), 'Call'));
-        right.appendChild(h('button', { class: 'btn small', onclick: function (e) { e.stopPropagation(); callDialog(x.admn, null, reload); } }, 'Result'));
-      } else if (d.canManage) right.appendChild(h('button', { class: 'btn small', onclick: function (e) { e.stopPropagation(); act(x.admn, 'take', reload); } }, 'Take over'));
-    }
-    var callsOnly = window.App && window.App.callsOnly && window.App.callsOnly();
-    return h('li', { onclick: function () { if (callsOnly) { if (x.assignedTo === d.me && !done) callDialog(x.admn, null, reload); return; } I.go('patient/' + encodeURIComponent(x.admn)); } }, h('div', { class: 'pt-row' },
-      h('span', { class: 'bed' }, x.bed || '—'),
+    var open = x.status === 'pending' || x.status === 'retry';
+    var s = CALL_ST[x.status];
+    var go = function () { if (open) callDialog(x.admn, null, reload); else if (!callsOnlyUser()) I.go('patient/' + encodeURIComponent(x.admn)); };
+    var phone = tel.replace(/\D/g, '').length >= 10
+      ? h('a', { class: 'btn small callno', href: 'tel:' + tel, onclick: function (e) { e.stopPropagation(); } }, I.icon('phone', 14), x.mobile)
+      : h('span', { class: 'badge grey' }, 'No mobile in HIS');
+    return h('li', { tabindex: 0, onclick: go, onkeydown: function (e) { if (e.key === 'Enter' && e.target === e.currentTarget) go(); } }, h('div', { class: 'pt-row' }, h('span', { class: 'bed' }, x.bed || '—'),
       h('div', null, h('div', { class: 'nm' }, x.name),
-        h('div', { class: 'small muted' }, 'Discharged ' + I.fmtDT(x.dis) + (x.dtype ? ' · ' + x.dtype : '') + (x.dept ? ' · ' + x.dept : '')),
-        h('div', { class: 'small' },
-          x.attempts ? h('span', { class: 'badge warn' }, 'Tried ' + x.attempts + '× · ' + x.lastOutcome) : null,
-          x.assignedName && x.assignedTo !== d.me ? h('span', { class: 'badge grey' }, 'With ' + x.assignedName) : null,
-          done ? h('span', { class: 'badge ' + (x.sentiment === 'Positive' ? 'ok' : x.sentiment === 'Negative' ? 'bad' : 'grey') },
-            (x.status === 'failed' ? 'Not reached' : x.sentiment || 'Done') + (x.nps !== '' && x.nps !== undefined ? ' · NPS ' + x.nps : '') + ' · ' + x.doneBy) : null)),
-      right));
-  }
-
-  function act(admn, op, reload) {
-    I.Api.call('callAction', { admn_no: admn, op: op }).then(function () { I.toast(op === 'take' ? 'Taken' : 'Released'); reload(); })
-      .catch(function (e) { I.toast(I.errText(e), true); reload(); });
-  }
-
-  function dutyCard(d, reload) {
-    var on = {};
-    d.duty.users.forEach(function (u) { on[u.id] = true; });
-    var list = h('div', { class: 'chips' });
-    d.staff.forEach(function (s) {
-      var cb = h('input', { type: 'checkbox', checked: on[s.id] });
-      list.appendChild(h('label', { class: 'chip check' }, cb, s.name));
-      cb.addEventListener('change', function () { on[s.id] = cb.checked; });
-    });
-    var save = h('button', { class: 'btn small', onclick: function () {
-      save.disabled = true;
-      I.Api.call('setCallDuty', { users: Object.keys(on).filter(function (k) { return on[k]; }) }).then(function () { I.toast('Duty saved'); reload(); })
-        .catch(function (e) { save.disabled = false; I.toast(I.errText(e), true); });
-    } }, 'Save duty');
-    var share = h('button', { class: 'btn small primary', onclick: function () {
-      share.disabled = true;
-      I.Api.call('distributeCalls').then(function (r) {
-        I.toast(r.given + ' calls shared: ' + r.perPerson.map(function (x) { return x.name + ' ' + x.calls; }).join(', '));
-        reload();
-      }).catch(function (e) { share.disabled = false; I.toast(I.errText(e), true); });
-    } }, 'Share out the calls not taken');
-    return h('details', { class: 'card', open: d.duty.users.length ? null : 'open' },
-      h('summary', null, h('b', null, 'On call duty today'), ' ', h('span', { class: 'muted small' },
-        d.duty.users.length ? d.duty.users.map(function (u) { return u.name; }).join(', ') : 'nobody ticked yet')),
-      h('p', { class: 'small muted' }, 'Tick who is making calls today, save, then share out the calls nobody has taken.'),
-      list, h('div', { class: 'rowbtns' }, save, share));
+        h('div', { class: 'small' }, h('b', null, 'Discharged ' + I.fmtDT(x.dis)), h('span', { class: 'muted' }, (x.dtype && x.dtype !== 'Discharge' ? ' · ' + x.dtype : '') + ' · IP ' + x.admn)),
+        h('div', { class: 'badges' }, h('span', { class: 'badge ' + s[1] }, s[0]),
+          x.attempts && open ? h('span', { class: 'small muted' }, 'Tried ' + x.attempts + '× · ' + x.lastOutcome) : null,
+          x.sentiment ? h('span', { class: 'badge ' + (x.sentiment === 'Positive' ? 'ok' : 'bad') }, x.sentiment + (x.nps !== '' && x.nps !== undefined ? ' · NPS ' + x.nps : '')) : null,
+          !open && x.doneBy ? h('span', { class: 'small muted' }, 'by ' + x.doneBy + (x.doneTs ? ' · ' + I.fmtDT(x.doneTs) : '')) : null)),
+      h('div', { class: 'rowbtns' }, phone, open ? h('button', { class: 'btn small primary', onclick: function (e) { e.stopPropagation(); go(); } }, 'Result') : null)));
   }
 
   /* ================= GENERAL AREA ================= */

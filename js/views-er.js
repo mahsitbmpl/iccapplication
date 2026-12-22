@@ -25,6 +25,15 @@
   var ADMITTED = ['Admitted - Ward', 'Admitted - ICU', 'Cath lab / OT'];
   var TRIAGE_CLS = { Red: 'bad', Yellow: 'warn', Green: 'ok', Blue: 'grey', 'Brought dead': 'bad' };
   var lastLists = null;
+  /** 5.8: the lists open on "Others": SOCH and Chemo patients are not part of ER. */
+  function grp0() { var g = sessionStorage.getItem('icc.ergrp'); return g === null ? 'Others' : g; }
+  /** Feedback typed on the visit and the follow-up call, in one line. */
+  function fbText(v) { return [v.fb_text, v.fu_status ? 'Call: ' + v.fu_status + (v.fu_note ? ': ' + v.fu_note : '') : ''].filter(String).join(' · '); }
+  function fbSent(v) { return v.fb_sentiment || (/positive/.test(v.fu_status || '') ? 'Positive' : /negative/.test(v.fu_status || '') ? 'Negative' : ''); }
+  function fbLine(v) {
+    var t = fbText(v), st = fbSent(v);
+    return t || st ? h('div', { class: 'small erfb' }, st ? h('span', { class: 'badge ' + (st === 'Positive' ? 'ok' : 'bad') }, st) : null, t ? ' Feedback: ' + t : '') : null;
+  }
 
   /** 5.4: the Excel library loads only when a file is read or made. */
   function withXlsx() { return I.loadLib('xlsx'); }
@@ -97,12 +106,12 @@
       return I.swr('erDay', { day: day }, function (d) { if (I.route().page === 'er') { data = d; lastLists = d.lists; draw(); } })
         .catch(function (e) { fail(box, e); });
     }
-    var grpSel = sessionStorage.getItem('icc.ergrp') || '';
+    var grpSel = grp0();
     var grpBar = h('div', { class: 'chips', role: 'group', 'aria-label': 'Group' });
     main.insertBefore(grpBar, found);
     function drawGrp() {
       I.clear(grpBar);
-      [['', 'All'], ['Others', 'Others'], ['SOCH', 'SOCH'], ['Chemo', 'Chemo']].forEach(function (g) {
+      [['Others', 'ER patients'], ['SOCH', 'SOCH'], ['Chemo', 'Chemo'], ['', 'All']].forEach(function (g) {
         var n = data ? data.visits.filter(function (v) { return !g[0] || v.grp === g[0]; }).length : '';
         grpBar.appendChild(h('button', { class: 'chip' + (g[0] === grpSel ? ' on' : ''), onclick: function () {
           grpSel = g[0]; sessionStorage.setItem('icc.ergrp', grpSel); draw();
@@ -128,17 +137,17 @@
       // 5.4: today's admissions not linked to an ER visit: tap the ones that came through ER.
       var adm = data.hisAdmissions || [];
       if (adm.length) {
-        var ac = h('details', { class: 'card admcard' }, h('summary', null, h('b', null, 'Admissions of ' + dmy(day) + ' (' + adm.length + ')'),
-          h('span', { class: 'small muted' }, ' · tap "Came through ER" for patients who came via Emergency')));
+        var ac = h('details', { class: 'card admcard' }, h('summary', null, h('b', null, 'Not in the ER register: ' + adm.length + ' admission' + (adm.length === 1 ? '' : 's') + ' of ' + dmy(day)),
+          h('span', { class: 'small muted' }, ' · SOCH and Chemo are left out by themselves; tap "Add ER details" if one is needed')));
         var ul1 = h('ul', { class: 'list erlist' });
         adm.forEach(function (a) {
           ul1.appendChild(h('li', null, h('div', { class: 'pt-row' }, h('span', { class: 'bed ertime' }, t12(a.ts)),
-            h('div', null, h('div', { class: 'nm' }, a.name), h('div', { class: 'small muted' }, [a.admn_no, a.bed ? 'bed ' + a.bed : '', a.ward, a.consultant].filter(String).join(' · '))),
+            h('div', null, h('div', { class: 'nm' }, a.name + ' ', a.grp ? h('span', { class: 'badge navy' }, a.grp) : null), h('div', { class: 'small muted' }, [a.admn_no, a.bed ? 'bed ' + a.bed : '', a.ward, a.consultant].filter(String).join(' · '))),
             h('button', { class: 'btn small', onclick: function (e) {
               e.stopPropagation();
               erDialog(null, data.lists, adm, saved, day, { prefill: { name: a.name, age: a.age, sex: a.sex, mobile: a.mobile, mr_no: a.umr_no, admn_no: a.admn_no,
                 consultant: a.consultant, bed: a.bed, outcome: a.icu ? 'Admitted - ICU' : 'Admitted - Ward', in_ts: a.ts, out_ts: a.ts }, fromAdmission: true });
-            } }, 'Came through ER'))));
+            } }, 'Add ER details'))));
         });
         ac.appendChild(ul1);
         box.appendChild(ac);
@@ -163,7 +172,7 @@
       return h('li', { tabindex: 0, onclick: function () { edit(v); }, onkeydown: function (e) { if (e.key === 'Enter') edit(v); } },
         h('div', { class: 'pt-row' }, h('span', { class: 'bed ertime' }, (showDay ? dmy(istDay(v.in_ts)).slice(0, 5) + ' ' : '') + t12(v.in_ts)),
           h('div', null, h('div', { class: 'nm' }, v.name, v.shift === 'Night' ? h('span', { class: 'small muted' }, ' · night') : null),
-            h('div', { class: 'small muted' }, [ageSex(v), v.diagnosis, v.case_type, v.consultant].filter(String).join(' · ')),
+            h('div', { class: 'small muted' }, [ageSex(v), v.diagnosis, v.case_type, v.consultant].filter(String).join(' · ')), fbLine(v),
             h('div', { class: 'badges' }, badges))));
     }
     function edit(v) { erDialog(v, data.lists, data.hisAdmissions, saved); }
@@ -181,7 +190,7 @@
 
   /** 5.5: every ER visit of several days (newest first), with the group chips. */
   function registerRange(main, from, to, sub, sq) {
-    var grpSel = sessionStorage.getItem('icc.ergrp') || '';
+    var grpSel = grp0();
     var grpBar = h('div', { class: 'chips', role: 'group', 'aria-label': 'Group' });
     var box = h('div');
     main.appendChild(grpBar);
@@ -193,7 +202,7 @@
     }
     function draw() {
       I.clear(grpBar);
-      [['', 'All'], ['Others', 'Others'], ['SOCH', 'SOCH'], ['Chemo', 'Chemo']].forEach(function (g) {
+      [['Others', 'ER patients'], ['SOCH', 'SOCH'], ['Chemo', 'Chemo'], ['', 'All']].forEach(function (g) {
         grpBar.appendChild(h('button', { class: 'chip' + (g[0] === grpSel ? ' on' : ''), onclick: function () { grpSel = g[0]; sessionStorage.setItem('icc.ergrp', grpSel); draw(); } },
           g[1] + ' ', h('span', { class: 'cnt' }, String(data.rows.filter(function (v) { return !g[0] || v.grp === g[0]; }).length))));
       });
@@ -209,7 +218,7 @@
         ul.appendChild(h('li', { tabindex: 0, onclick: function () { erDialog(v, lastLists, [], function () { I.swrClear(); load(); }); } },
           h('div', { class: 'pt-row' }, h('span', { class: 'bed ertime' }, dmy(istDay(v.in_ts)).slice(0, 5) + ' ' + t12(v.in_ts)),
             h('div', null, h('div', { class: 'nm' }, v.name, v.shift === 'Night' ? h('span', { class: 'small muted' }, ' · night') : null),
-              h('div', { class: 'small muted' }, [ageSex(v), v.diagnosis, v.case_type, v.consultant].filter(String).join(' · ')),
+              h('div', { class: 'small muted' }, [ageSex(v), v.diagnosis, v.case_type, v.consultant].filter(String).join(' · ')), fbLine(v),
               h('div', { class: 'badges' }, badges)))));
       });
       box.appendChild(h('div', { class: 'card' }, vs.length ? ul : h('p', { class: 'muted' }, 'No ER visits on these days.')));
@@ -538,7 +547,7 @@
         ['Consultant', 'consultant'], ['Referred by', 'referred_by'], ['Outcome', 'outcome'], ['Bed', 'bed'], ['Out time', function (v) { return t12(v.out_ts); }],
         ['TAT (min)', 'tat'], ['Feedback', 'fb_text'], ['Re-assessment', 'reassessment'], ['Positive/Negative', 'fb_sentiment'], ['Feedback by', 'fb_by'], ['Remarks', 'remarks']]
       : [['Date', function (v) { return dmy(istDay(v.in_ts)); }], ['In time', function (v) { return t12(v.in_ts); }], ['Shift', 'shift'], ['Patient', 'name'],
-        ['Age/Sex', ageSex], ['Contact', 'mobile'], ['MR No', 'mr_no'], ['Group', 'grp'], ['Diagnosis', 'diagnosis'], ['Triage', 'triage'],
+        ['Age/Sex', ageSex], ['Contact', 'mobile'], ['Feedback', 'fb_text'], ['Positive/Negative', fbSent], ['Feedback by', 'fb_by'], ['MR No', 'mr_no'], ['Group', 'grp'], ['Diagnosis', 'diagnosis'], ['Triage', 'triage'],
         ['ER doctor', function (v) { return v.er_doctor || v.consultant; }], ['Outcome', 'outcome'], ['Reason', 'reason'], ['Out time', function (v) { return t12(v.out_ts); }],
         ['TAT (min)', 'tat'], ['Bill (₹)', 'bill_amount'], ['Follow-up call', 'fu_status'], ['Follow-up feedback', 'fu_note'], ['Call by', 'fu_by'], ['Remarks', 'remarks']];
   };
@@ -553,7 +562,7 @@
     [['day', 'Day (8 AM–8 PM)', 'Day'], ['night', 'Night (8 PM–8 AM)', 'Night'], ['all', 'Both', '']].forEach(function (x) {
       seg.appendChild(h('button', { class: x[2] === shift ? 'on' : '', onclick: function () { I.go('er/' + kind + '/' + x[0]); } }, x[1]));
     });
-    var grpSel = sessionStorage.getItem('icc.ergrp') || '';
+    var grpSel = grp0();
     var grpBar = h('div', { class: 'chips', role: 'group', 'aria-label': 'Group' });
     var dl = h('button', { class: 'btn' }, I.icon('file', 16), 'Excel');
     main.appendChild(h('div', { class: 'toolbar wrap' }, seg, h('label', { class: 'f inline' }, h('span', null, 'From'), from),
@@ -573,7 +582,7 @@
     function rows() { return data.rows.filter(function (v) { return !grpSel || v.grp === grpSel; }); }
     function draw() {
       I.clear(grpBar);
-      [['', 'All'], ['Others', 'Others'], ['SOCH', 'SOCH'], ['Chemo', 'Chemo']].forEach(function (g) {
+      [['Others', 'ER patients'], ['SOCH', 'SOCH'], ['Chemo', 'Chemo'], ['', 'All']].forEach(function (g) {
         grpBar.appendChild(h('button', { class: 'chip' + (g[0] === grpSel ? ' on' : ''), onclick: function () { grpSel = g[0]; sessionStorage.setItem('icc.ergrp', grpSel); draw(); } },
           g[1] + ' ', h('span', { class: 'cnt' }, String(data.rows.filter(function (v) { return !g[0] || v.grp === g[0]; }).length))));
       });

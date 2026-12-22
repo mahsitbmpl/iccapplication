@@ -257,7 +257,7 @@
       if (App._prefetched === S.branchId) return;
       App._prefetched = S.branchId;
       var list = [];
-      if (I.can('discharge_calls')) list.push(['callPool', {}]);
+      if (I.can('discharge_calls')) list.push(['callList', { from: new Date(Date.now() + 5.5 * 3600000 - 2 * 86400000).toISOString().slice(0, 10), to: new Date(Date.now() + 5.5 * 3600000 - 2 * 86400000).toISOString().slice(0, 10) }]);
       if (I.can('view_dashboard') || I.can('active_feedback') || I.can('manage_lists')) list.push(['bedReady', {}]);
       if (I.can('raise_complaints') || I.can('close_complaints')) list.push(['complaintBoard', {}]);
       if (I.can('view_dashboard')) list.push(['dayReport', { day: new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10) }]);

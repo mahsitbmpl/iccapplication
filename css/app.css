@@ -737,3 +737,12 @@ input.gu { font-family: "Noto Sans Gujarati", "Nirmala UI", "Shruti", system-ui,
 @media (max-width: 640px) { .tfq-row { grid-template-columns: 28px minmax(0, 1fr); } .tfq-ctl { grid-column: 2; flex-direction: row; flex-wrap: wrap; gap: 10px; } }
 
 .pickscroll { max-height: 50vh; overflow: auto; margin-top: 8px; }
+
+/* 5.8 */
+.erfb { margin-top: 2px; }
+.callkpis .fbk { border: 2px solid transparent; text-align: left; cursor: pointer; font: inherit; }
+.callkpis .fbk.on { border-color: var(--navy); }
+.fbk.bad b { color: var(--red); }
+.callolder { width: 100%; text-align: left; cursor: pointer; border: 0; font: inherit; }
+.callno { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 560px) { .calllist .pt-row { flex-wrap: wrap; } .calllist .pt-row .rowbtns { width: 100%; justify-content: flex-end; } }
